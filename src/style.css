@@ -109,12 +109,10 @@ body {
   height: 100%;
 }
 
-/* 画幅裁切遮罩：框内清晰、框外压暗，对齐 iPhone 选比例时的取景框 */
+/* 画幅裁切遮罩：还原 iPhone「取景框外」的半透明黑条，框内清晰、框外压暗 */
 .ratio-mask {
   position: absolute;
-  border: 1px solid rgba(255, 255, 255, 0.82);
-  border-radius: 4px;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.58);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42);
   pointer-events: none;
   z-index: 1;
 }
@@ -252,63 +250,75 @@ body {
   color: var(--accent);
 }
 
-/* 比例按钮：选中具体比例时显示比例文字 */
-.ratio-tag {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.ratio-bar {
+/* iOS 26 相机控制托盘：图标 + 大写标签的玻璃圆钮 */
+.controls-tray {
   align-self: center;
   display: flex;
-  gap: 8px;
-  padding: 8px 10px;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px;
+  padding: 12px 18px 10px;
   border: 1px solid var(--liquid-edge);
-  border-radius: 18px;
+  border-radius: 22px;
   background: var(--liquid);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 28px rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 34px rgba(0, 0, 0, 0.42);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
 }
 
-.ratio-opt {
+.ctl {
   appearance: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: 12px;
+  gap: 6px;
+  padding: 0;
+  border: 0;
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
   cursor: pointer;
 }
 
-.ratio-opt.on {
+.ctl-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--liquid-edge);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ctl-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.ctl-ratio {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ctl-name {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.ctl.on .ctl-icon {
   color: var(--accent);
-  border-color: rgba(255, 214, 10, 0.45);
-  background: rgba(255, 214, 10, 0.1);
+  border-color: rgba(255, 214, 10, 0.5);
+  background: rgba(255, 214, 10, 0.14);
+}
+
+.ctl.on .ctl-name {
+  color: var(--accent);
   font-weight: 600;
 }
-
-.ratio-glyph {
-  display: block;
-  border: 1.5px solid currentColor;
-  border-radius: 2px;
-}
-
-.ratio-full { width: 22px; height: 22px; }
-.ratio-4-3 { width: 24px; height: 18px; }
-.ratio-1-1 { width: 20px; height: 20px; }
-.ratio-16-9 { width: 26px; height: 15px; }
 
 .cam-badge {
   position: absolute;

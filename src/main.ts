@@ -75,11 +75,13 @@ const statusEl = $<HTMLElement>('#status');
 const importEl = $<HTMLButtonElement>('#import');
 const flashBtnEl = $<HTMLButtonElement>('#flashBtn');
 const flashBadgeEl = $<HTMLElement>('#flashBadge');
-const ratioBtnEl = $<HTMLButtonElement>('#ratioBtn');
-const ratioTagEl = $<HTMLElement>('#ratioTag');
-const ratioBarEl = $<HTMLElement>('#ratioBar');
-const gridBtnEl = $<HTMLButtonElement>('#gridBtn');
-const styleEl = $<HTMLButtonElement>('#style');
+const controlsBtnEl = $<HTMLButtonElement>('#controlsBtn');
+const controlsTrayEl = $<HTMLElement>('#controlsTray');
+const ctlFlashEl = $<HTMLButtonElement>('#ctlFlash');
+const ctlGridEl = $<HTMLButtonElement>('#ctlGrid');
+const ctlStyleEl = $<HTMLButtonElement>('#ctlStyle');
+const ctlAspectEl = $<HTMLButtonElement>('#ctlAspect');
+const ctlAspectValueEl = $<HTMLElement>('#ctlAspectValue');
 const styleStripEl = $<HTMLElement>('#styleStrip');
 const styleGroupEl = $<HTMLElement>('#styleGroup');
 const intensityEl = $<HTMLInputElement>('#intensity');
@@ -149,8 +151,8 @@ const state: {
   padOpen: boolean;
   adjustOpen: boolean;
   shootMode: 'photo' | 'video';
-  ratio: 'full' | '4:3' | '1:1' | '16:9';
-  ratioOpen: boolean;
+  ratio: '4:3' | '1:1' | '16:9';
+  controlsOpen: boolean;
   flash: 'auto' | 'on' | 'off';
   grid: boolean;
 } = {
@@ -165,15 +167,15 @@ const state: {
   padOpen: true,
   adjustOpen: false,
   shootMode: 'photo',
-  ratio: 'full',
-  ratioOpen: false,
+  ratio: '4:3',
+  controlsOpen: false,
   flash: 'auto',
   grid: true,
 };
 
-/** 画幅比例对应的宽高比；full 时铺满取景框 */
-const RATIO_VALUES: Record<Exclude<typeof state.ratio, 'full'>, number> = {
-  '4:3': 4 / 3,
+/** iPhone 原生三档宽高比，点按「宽高比」循环切换；4:3 为传感器原生比例不裁切 */
+const RATIOS = ['4:3', '1:1', '16:9'] as const;
+const RATIO_VALUES: Record<Exclude<typeof state.ratio, '4:3'>, number> = {
   '1:1': 1,
   '16:9': 16 / 9,
 };
@@ -434,27 +436,30 @@ function updateUi(): void {
 
   padRowEl.hidden = !picking;
   modeStripEl.hidden = picking;
-  styleEl.hidden = ai.open || state.adjustOpen;
-  styleEl.setAttribute('aria-pressed', String(state.padOpen));
   adjustOpenEl.hidden = !state.padOpen || state.adjustOpen || ai.open;
   adjustPanelEl.hidden = !state.adjustOpen || ai.open;
   reopenEl.hidden = true;
   aiOpenEl.hidden = live || ai.open || state.adjustOpen || !stillStats;
   aiPanelEl.hidden = !ai.open;
 
-  gridBtnEl.setAttribute('aria-pressed', String(state.grid));
-  gridBtnEl.hidden = !live;
+  // 相机控制托盘：只在该面板打开时显示，宽高比钮直接显示当前比例
+  const controlsOpen = live && state.controlsOpen;
+  controlsTrayEl.hidden = !controlsOpen;
+  controlsBtnEl.hidden = !live;
+  controlsBtnEl.setAttribute('aria-expanded', String(controlsOpen));
+  controlsBtnEl.classList.toggle('active', controlsOpen);
+  controlsBtnEl.title = '相机控制';
+
+  ctlFlashEl.classList.toggle('on', state.flash === 'on');
+  ctlGridEl.classList.toggle('on', state.grid);
+  ctlGridEl.setAttribute('aria-pressed', String(state.grid));
+  ctlStyleEl.classList.toggle('on', state.padOpen);
+  ctlStyleEl.setAttribute('aria-pressed', String(state.padOpen));
+  ctlAspectEl.classList.toggle('on', state.ratio !== '4:3');
+  ctlAspectValueEl.textContent = state.ratio;
+  ctlAspectEl.title = `宽高比：${state.ratio}（点按切换）`;
+
   syncRatio();
-  ratioBtnEl.hidden = !live;
-  ratioBtnEl.setAttribute('aria-expanded', String(state.ratioOpen));
-  ratioBtnEl.classList.toggle('active', state.ratio !== 'full');
-  ratioTagEl.hidden = state.ratio === 'full';
-  ratioTagEl.textContent = state.ratio === 'full' ? '' : state.ratio;
-  ratioBarEl.hidden = !live || !state.ratioOpen;
-  for (const button of ratioBarEl.querySelectorAll<HTMLButtonElement>('.ratio-opt')) {
-    const active = button.dataset.ratio === state.ratio;
-    button.classList.toggle('on', active);
-  }
   flashBtnEl.classList.toggle('active', state.flash === 'on');
   flashBadgeEl.hidden = state.flash === 'off';
   flashBtnEl.title = state.flash === 'on' ? '闪光灯：开' : state.flash === 'off' ? '闪光灯：关' : '闪光灯：自动';
@@ -472,9 +477,9 @@ function renderAi(): void {
   updateUi();
 }
 
-/** 画幅裁切窗口（相对取景框的 CSS 像素），full 时返回 null */
+/** 画幅裁切窗口（相对取景框的 CSS 像素）；4:3 为原生比例铺满取景框，返回 null */
 function ratioRect(): { left: number; top: number; width: number; height: number } | null {
-  if (state.ratio === 'full' || state.mode !== 'camera') return null;
+  if (state.ratio === '4:3' || state.mode !== 'camera') return null;
   const target = RATIO_VALUES[state.ratio];
   const vw = frameEl.clientWidth;
   const vh = frameEl.clientHeight;
@@ -1053,9 +1058,6 @@ function resetStyle(): void {
 resetEl.addEventListener('click', resetStyle);
 adjustResetEl.addEventListener('click', resetGrade);
 
-// 风格入口：点按展开/收起摄影风格面板
-styleEl.addEventListener('click', () => setPadOpen(!state.padOpen));
-
 // 强度滑块：控制整套摄影风格的作用程度，0% 即标准原片
 intensityEl.addEventListener('input', () => {
   state.style = { ...state.style, palette: Number(intensityEl.value) / 100 };
@@ -1170,34 +1172,48 @@ const endCompare = (): void => {
 readoutEl.addEventListener('pointerup', endCompare);
 readoutEl.addEventListener('pointercancel', endCompare);
 
-// 闪光灯：自动 → 开 → 关
-flashBtnEl.addEventListener('click', () => {
+// 相机控制按钮（iOS 26：点按或上滑唤出，点菜单外关闭）
+controlsBtnEl.addEventListener('click', () => {
+  state.controlsOpen = !state.controlsOpen;
+  updateUi();
+});
+frameEl.addEventListener('pointerdown', () => {
+  if (state.controlsOpen) {
+    state.controlsOpen = false;
+    updateUi();
+  }
+});
+// 从底部模式条向上轻扫也可唤出相机控制
+let swipeStartY = 0;
+modeStripEl.addEventListener('pointerdown', (event) => {
+  swipeStartY = event.clientY;
+});
+modeStripEl.addEventListener('pointerup', (event) => {
+  if (swipeStartY - event.clientY > 40 && state.mode === 'camera') {
+    state.controlsOpen = true;
+    updateUi();
+  }
+});
+
+// 托盘内各项：点按切换，宽高比再点循环下一档
+ctlFlashEl.addEventListener('click', () => {
   state.flash = state.flash === 'auto' ? 'on' : state.flash === 'on' ? 'off' : 'auto';
   updateUi();
 });
-
-// 网格开关
-gridBtnEl.addEventListener('click', () => {
+ctlGridEl.addEventListener('click', () => {
   state.grid = !state.grid;
   updateUi();
 });
-
-// 画幅比例：弹出选项 / 选中比例
-ratioBtnEl.addEventListener('click', () => {
-  state.ratioOpen = !state.ratioOpen;
-  updateUi();
+ctlStyleEl.addEventListener('click', () => {
+  state.controlsOpen = false;
+  setPadOpen(!state.padOpen);
 });
-for (const button of ratioBarEl.querySelectorAll<HTMLButtonElement>('.ratio-opt')) {
-  button.addEventListener('click', () => {
-    const ratio = button.dataset.ratio;
-    if (ratio === 'full' || ratio === '4:3' || ratio === '1:1' || ratio === '16:9') {
-      state.ratio = ratio;
-    }
-    state.ratioOpen = false;
-    updateUi();
-    layout();
-  });
-}
+ctlAspectEl.addEventListener('click', () => {
+  const index = RATIOS.indexOf(state.ratio);
+  state.ratio = RATIOS[(index + 1) % RATIOS.length];
+  updateUi();
+  layout();
+});
 
 // 左下缩略图：对应 iPhone 的相册入口，点击导入照片
 thumbEl.addEventListener('click', () => fileEl.click());
