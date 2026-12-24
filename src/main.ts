@@ -80,6 +80,7 @@ const styleEl = $<HTMLButtonElement>('#style');
 const styleStripEl = $<HTMLElement>('#styleStrip');
 const styleGroupEl = $<HTMLElement>('#styleGroup');
 const intensityEl = $<HTMLInputElement>('#intensity');
+const shootEl = $<HTMLElement>('#shoot');
 const shutterEl = $<HTMLButtonElement>('#shutter');
 const flipEl = $<HTMLButtonElement>('#flip');
 const thumbEl = $<HTMLButtonElement>('#thumb');
@@ -396,10 +397,14 @@ function renderAiChips(): void {
 
 function updateUi(): void {
   const live = state.mode === 'camera';
-  shutterEl.hidden = !live;
-  flipEl.hidden = !live;
-  thumbEl.hidden = !live;
-  actionsEl.hidden = live;
+  // 选色调时：风格色块占据快门行、隐藏快门/翻转/缩略图，调色盘在其上方
+  const picking = state.padOpen && !ai.open && !state.adjustOpen;
+  styleStripEl.hidden = !picking;
+  shootEl.classList.toggle('picking', picking);
+  shutterEl.hidden = !live || picking;
+  flipEl.hidden = !live || picking;
+  thumbEl.hidden = !live || picking;
+  actionsEl.hidden = live || picking;
 
   // 非相机状态（导入/样张）用「返回相机」回到取景
   retakeEl.textContent = state.origin === 'capture' ? '返回相机' : '开启相机';
@@ -412,7 +417,8 @@ function updateUi(): void {
     button.setAttribute('aria-pressed', String(active));
   }
 
-  padRowEl.hidden = !state.padOpen || ai.open || state.adjustOpen;
+  padRowEl.hidden = !picking;
+  modeStripEl.hidden = picking;
   styleEl.hidden = ai.open || state.adjustOpen;
   styleEl.setAttribute('aria-pressed', String(state.padOpen));
   adjustOpenEl.hidden = !state.padOpen || state.adjustOpen || ai.open;

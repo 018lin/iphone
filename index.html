@@ -82,7 +82,6 @@
               </svg>
             </button>
           </div>
-          <div class="style-strip" id="styleStrip"></div>
           <div class="pad" id="pad" title="上下调色调（明暗/反差），左右调色彩浓淡">
             <span class="pad-cross pad-cross-x" aria-hidden="true"></span>
             <span class="pad-cross pad-cross-y" aria-hidden="true"></span>
@@ -139,8 +138,9 @@
           </div>
         </section>
 
-        <!-- 快门行：左缩略图 · 中快门 · 右翻转 -->
-        <div class="shoot">
+        <!-- 快门行：选色调时显示风格色块并隐藏快门；平时显示缩略图·快门·翻转 -->
+        <div class="shoot" id="shoot">
+          <div class="style-strip" id="styleStrip"></div>
           <button class="thumb" id="thumb" type="button" aria-label="最近照片">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="4" width="18" height="16" rx="3" />

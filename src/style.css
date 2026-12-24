@@ -335,6 +335,18 @@ body {
   height: 76px;
 }
 
+/* 选色调时：整行交给风格色块，高度自适应 */
+.shoot.picking {
+  height: auto;
+  min-height: 72px;
+}
+
+.shoot.picking .style-strip {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 2px 2px 4px;
+}
+
 .thumb {
   position: absolute;
   left: 8px;
