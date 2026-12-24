@@ -1,7 +1,7 @@
-import { clampUnit, type Grade } from './state';
+import { clampUnit, type PadValue } from './state';
 
 export interface PalettePad {
-  set(value: Grade): void;
+  set(value: PadValue): void;
   reset(): void;
 }
 
@@ -16,7 +16,7 @@ const GRID = 11;
 
 export function createPalettePad(
   elements: PalettePadElements,
-  onChange: (value: Grade) => void,
+  onChange: (value: PadValue) => void,
 ): PalettePad {
   const { pad, inner, grid, dot } = elements;
 
@@ -27,13 +27,13 @@ export function createPalettePad(
     cells.push(cell);
   }
 
-  const value: Grade = { tone: 0, color: 0 };
+  const value: PadValue = { tone: 0, color: 0 };
   let rect = inner.getBoundingClientRect();
   let highlighted: HTMLElement[] = [];
   let highlightedRow = -1;
   let highlightedColumn = -1;
 
-  const apply = (next: Grade, emit: boolean): void => {
+  const apply = (next: PadValue, emit: boolean): void => {
     value.tone = clampUnit(next.tone);
     value.color = clampUnit(next.color);
 

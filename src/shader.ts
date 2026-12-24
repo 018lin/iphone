@@ -17,12 +17,16 @@ uniform sampler2D uSource;
 uniform vec2 uCrop;
 uniform float uTone;
 uniform float uColor;
+uniform float uShadows;
+uniform float uHighlights;
+uniform float uTemperature;
 uniform vec3 uTint;
 uniform float uTintAmount;
 uniform float uBypass;
 uniform float uMirror;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+const vec3 WARM = vec3(1.0, 0.3, -0.9);
 
 void main() {
   vec2 uv = (vUv - 0.5) * uCrop + 0.5;
@@ -35,17 +39,27 @@ void main() {
     return;
   }
 
-  // 风格底色只落在中间调，高光和暗部不跟着偏色
+  // 风格底色和色温只落在中间调，高光和暗部不跟着偏色
   float srcLuma = clamp(dot(src, LUMA), 0.0, 1.0);
-  vec3 rgb = src + uTint * uTintAmount * (4.0 * srcLuma * (1.0 - srcLuma));
+  float midWeight = 4.0 * srcLuma * (1.0 - srcLuma);
+  vec3 rgb = src + (uTint * uTintAmount + WARM * uTemperature * 0.05) * midWeight;
 
   // 色调轴：gamma 曲线天然在高光处收敛，向上拖不会把天空顶爆
   vec3 c = clamp(rgb, 0.0, 1.0);
   vec3 lifted = c + 0.010 * uTone * pow(1.0 - c, vec3(3.0));
   rgb = pow(max(lifted, 0.0), vec3(1.0 - 0.26 * uTone));
 
-  // 色彩轴：已经很鲜艳的颜色少加一点，避免红花和霓虹变成色块
+  // 阴影和高光各自只动自己那一段，提暗部不会把天空一起抬亮
   float luma = clamp(dot(rgb, LUMA), 0.0, 1.0);
+  float shadowWeight = 1.0 - smoothstep(0.0, 0.55, luma);
+  float highlightWeight = smoothstep(0.45, 1.0, luma);
+  rgb = rgb * (1.0 + min(uShadows, 0.0) * 0.6 * shadowWeight)
+      + max(uShadows, 0.0) * 0.22 * shadowWeight * (1.0 - rgb);
+  rgb = rgb * (1.0 + min(uHighlights, 0.0) * 0.35 * highlightWeight)
+      + max(uHighlights, 0.0) * 0.15 * highlightWeight * (1.0 - rgb);
+
+  // 色彩轴：已经很鲜艳的颜色少加一点，避免红花和霓虹变成色块
+  luma = clamp(dot(rgb, LUMA), 0.0, 1.0);
   vec3 chroma = rgb - luma;
   float protect = 1.0 - smoothstep(0.22, 0.55, length(chroma));
   float gain = uColor >= 0.0

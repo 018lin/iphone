@@ -29,10 +29,13 @@
       </header>
 
       <footer class="dock" id="dock">
-        <button class="style" id="style" type="button">
-          <span id="styleName"></span>
-          <span class="style-dots" id="styleDots"></span>
-        </button>
+        <div class="style-row">
+          <button class="style" id="style" type="button">
+            <span id="styleName"></span>
+            <span class="style-dots" id="styleDots"></span>
+          </button>
+          <button class="pill" id="aiOpen" type="button" hidden>AI 调色</button>
+        </div>
         <div class="shoot">
           <button class="shutter" id="shutter" type="button" aria-label="拍照"></button>
           <button class="round flip" id="flip" type="button" aria-label="切换前后相机">
@@ -67,6 +70,26 @@
             </svg>
           </button>
         </div>
+        <section class="ai" id="ai" hidden>
+          <div class="ai-chips" id="aiChips"></div>
+          <form class="ai-form" id="aiForm">
+            <input
+              class="ai-input"
+              id="aiInput"
+              type="text"
+              maxlength="40"
+              placeholder="想要什么效果？例如：亮一点，天空别发白"
+            />
+            <button class="pill" type="submit">生成</button>
+          </form>
+          <p class="ai-note" id="aiNote"></p>
+          <div class="ai-actions">
+            <button class="pill" id="aiBefore" type="button" hidden>调整前</button>
+            <button class="pill" id="aiLighter" type="button" hidden>轻一点</button>
+            <button class="pill" id="aiCancel" type="button">收起</button>
+            <button class="pill primary" id="aiApply" type="button" hidden>采用</button>
+          </div>
+        </section>
         <button class="pill" id="reopen" type="button" hidden>调色</button>
       </footer>
     </main>

@@ -1,8 +1,10 @@
 import './style.css';
+import { QUICK_INTENTS, suggest } from './ai/advisor';
+import { analyzePhoto, type PhotoStats } from './ai/stats';
 import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer } from './renderer';
-import { STYLES, type Grade, type StyleId } from './state';
+import { NEUTRAL, STYLES, lerpGrade, type Grade, type StyleId } from './state';
 
 interface Sample {
   id: string;
@@ -58,6 +60,16 @@ const padRowEl = $<HTMLElement>('#padRow');
 const reopenEl = $<HTMLButtonElement>('#reopen');
 const closeEl = $<HTMLButtonElement>('#close');
 const resetEl = $<HTMLButtonElement>('#reset');
+const aiOpenEl = $<HTMLButtonElement>('#aiOpen');
+const aiPanelEl = $<HTMLElement>('#ai');
+const aiChipsEl = $<HTMLElement>('#aiChips');
+const aiFormEl = $<HTMLFormElement>('#aiForm');
+const aiInputEl = $<HTMLInputElement>('#aiInput');
+const aiNoteEl = $<HTMLElement>('#aiNote');
+const aiBeforeEl = $<HTMLButtonElement>('#aiBefore');
+const aiLighterEl = $<HTMLButtonElement>('#aiLighter');
+const aiCancelEl = $<HTMLButtonElement>('#aiCancel');
+const aiApplyEl = $<HTMLButtonElement>('#aiApply');
 const flashEl = $<HTMLElement>('#flash');
 const fileEl = $<HTMLInputElement>('#file');
 
@@ -82,35 +94,71 @@ const state: {
   bypass: boolean;
   cameraAvailable: boolean;
   facing: Facing;
+  padOpen: boolean;
 } = {
   mode: 'camera',
   origin: 'sample',
   sampleId: SAMPLES[0].id,
   style: 'natural',
-  grade: { tone: 0, color: 0 },
+  grade: { ...NEUTRAL },
   bypass: false,
   cameraAvailable: true,
   facing: 'environment',
+  padOpen: true,
+};
+
+// AI 调色：预览期间不改动 state.grade，取消就是什么都不变
+const ai: {
+  open: boolean;
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  before: Grade | null;
+  suggestion: Grade | null;
+  note: string;
+  amount: number;
+  holding: boolean;
+} = {
+  open: false,
+  status: 'idle',
+  before: null,
+  suggestion: null,
+  note: '',
+  amount: 1,
+  holding: false,
 };
 
 let stream: MediaStream | null = null;
 let still: Still | null = null;
+let stillStats: PhotoStats | null = null;
+let sourceVersion = 0;
 let sourceAspect = CAMERA_ASPECT;
 let frameId = 0;
 let lastBackdropAt = 0;
 
-function currentParams(): {
-  tone: number;
-  color: number;
-  tint: readonly [number, number, number];
-  tintAmount: number;
-  bypass: boolean;
-  mirror: boolean;
-} {
+function resetAi(): void {
+  ai.open = false;
+  ai.status = 'idle';
+  ai.before = null;
+  ai.suggestion = null;
+  ai.note = '';
+  ai.amount = 1;
+  ai.holding = false;
+}
+
+/** 画面上实际生效的参数：有 AI 预览时是预览值，否则是用户自己调的 */
+function effectiveGrade(): Grade {
+  if (ai.status !== 'ready' || !ai.before || !ai.suggestion) return state.grade;
+  return ai.holding ? ai.before : lerpGrade(ai.before, ai.suggestion, ai.amount);
+}
+
+function currentParams() {
   const style = STYLES.find((item) => item.id === state.style) ?? STYLES[0];
+  const grade = effectiveGrade();
   return {
-    tone: state.grade.tone,
-    color: state.grade.color,
+    tone: grade.tone,
+    color: grade.color,
+    shadows: grade.shadows,
+    highlights: grade.highlights,
+    temperature: grade.temperature,
     tint: style.tint,
     tintAmount: style.tintAmount,
     bypass: state.bypass,
@@ -134,7 +182,8 @@ function readoutItem(label: string, value: number): HTMLElement {
 function draw(): void {
   // 相机模式下由逐帧循环负责渲染，这里只更新读数
   if (state.mode === 'still') renderer.render(currentParams());
-  readoutEl.replaceChildren(readoutItem('色调', state.grade.tone), readoutItem('颜色', state.grade.color));
+  const grade = effectiveGrade();
+  readoutEl.replaceChildren(readoutItem('色调', grade.tone), readoutItem('颜色', grade.color));
 }
 
 let drawQueued = false;
@@ -195,21 +244,55 @@ function renderStyle(): void {
   );
 }
 
+function renderAiChips(): void {
+  aiChipsEl.replaceChildren(
+    ...QUICK_INTENTS.map((intent) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip';
+      button.textContent = intent.label;
+      button.addEventListener('click', () => {
+        void requestSuggestion(intent.id);
+      });
+      return button;
+    }),
+  );
+}
+
 function updateUi(): void {
   const live = state.mode === 'camera';
   shutterEl.hidden = !live;
   flipEl.hidden = !live;
   actionsEl.hidden = live;
+
   // 相机从没打开过时，这个按钮就是入口，需要显眼
   const entry = !state.cameraAvailable && state.origin !== 'capture';
   retakeEl.textContent = state.origin === 'capture' ? '重拍' : entry ? '开启相机' : '返回相机';
   retakeEl.classList.toggle('primary', entry);
   saveEl.classList.toggle('primary', !entry);
+
+  padRowEl.hidden = !state.padOpen || ai.open;
+  styleEl.hidden = !state.padOpen;
+  reopenEl.hidden = state.padOpen || ai.open;
+  aiOpenEl.hidden = live || ai.open || !stillStats;
+  aiPanelEl.hidden = !ai.open;
+}
+
+function renderAi(): void {
+  const ready = ai.status === 'ready';
+  aiNoteEl.textContent = ai.note;
+  aiBeforeEl.hidden = !ready;
+  aiLighterEl.hidden = !ready;
+  aiApplyEl.hidden = !ready;
+  aiLighterEl.textContent = ai.amount < 1 ? '还原强度' : '轻一点';
+  aiCancelEl.textContent = ready ? '取消' : '收起';
+  updateUi();
 }
 
 function fitFrame(): void {
   const top = topEl.getBoundingClientRect().bottom;
-  const bottom = (padRowEl.hidden ? dockEl : padRowEl).getBoundingClientRect().top;
+  const anchor = ai.open ? aiPanelEl : padRowEl.hidden ? dockEl : padRowEl;
+  const bottom = anchor.getBoundingClientRect().top;
   const availableHeight = Math.max(80, bottom - top - 8);
   const availableWidth = appEl.clientWidth - 24;
   const width = Math.max(1, Math.floor(Math.min(availableWidth, availableHeight * sourceAspect)));
@@ -261,11 +344,20 @@ function showStill(
   state.origin = origin;
   still = { source, width, height };
   sourceAspect = width / height;
+  sourceVersion++;
+  try {
+    stillStats = analyzePhoto(source, width, height);
+  } catch {
+    stillStats = null;
+  }
+  // 换了图，之前的建议和预览一律作废
+  resetAi();
   renderer.setSource(source, width, height);
   drawBackdrop(source);
   statusEl.textContent = '';
   renderSources();
-  updateUi();
+  renderAi();
+  syncPad();
   layout();
 }
 
@@ -310,9 +402,11 @@ async function enterCamera(userInitiated = false): Promise<void> {
   state.mode = 'camera';
   sourceAspect = CAMERA_ASPECT;
   still = null;
+  stillStats = null;
   statusEl.textContent = '';
+  resetAi();
   renderSources();
-  updateUi();
+  renderAi();
   layout();
   startLoop();
 }
@@ -404,6 +498,71 @@ async function savePhoto(): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const pad = createPalettePad(
+  {
+    pad: $<HTMLElement>('#pad'),
+    inner: $<HTMLElement>('#padInner'),
+    grid: $<HTMLElement>('#padGrid'),
+    dot: $<HTMLElement>('#padDot'),
+  },
+  (value) => {
+    state.grade = { ...state.grade, tone: value.tone, color: value.color };
+    scheduleDraw();
+  },
+);
+
+function syncPad(): void {
+  const grade = effectiveGrade();
+  pad.set({ tone: grade.tone, color: grade.color });
+}
+
+function openAi(): void {
+  if (!still || !stillStats) return;
+  resetAi();
+  ai.open = true;
+  ai.note = '选一个方向，或用一句话描述想要的效果（本地版按关键词理解）';
+  aiInputEl.value = '';
+  renderAi();
+  layout();
+}
+
+function closeAi(): void {
+  resetAi();
+  renderAi();
+  syncPad();
+  layout();
+}
+
+async function requestSuggestion(intent: string): Promise<void> {
+  if (!still || !stillStats || ai.status === 'loading') return;
+  const version = sourceVersion;
+  ai.status = 'loading';
+  ai.before = { ...state.grade };
+  ai.suggestion = null;
+  ai.amount = 1;
+  ai.holding = false;
+  ai.note = '正在生成建议…';
+  renderAi();
+  draw();
+
+  // 本地版直接算；接入模型后这里换成网络请求，返回同样的结构
+  const result = await Promise.resolve(suggest(stillStats, state.grade, intent));
+  // 等待期间换了图，旧结果不能盖到新画面上
+  if (version !== sourceVersion) return;
+
+  if (!result) {
+    ai.status = 'error';
+    ai.note = '本地版没看懂，试试这些词：亮一点、暗一点、暖一点、冷一点、淡一点、浓一点、天空别发白';
+  } else {
+    ai.status = 'ready';
+    ai.suggestion = result.grade;
+    ai.note = result.note;
+  }
+  renderAi();
+  syncPad();
+  draw();
+}
+
 fileEl.addEventListener('change', async () => {
   const file = fileEl.files?.[0];
   if (!file) return;
@@ -419,20 +578,11 @@ fileEl.addEventListener('change', async () => {
 
 importEl.addEventListener('click', () => fileEl.click());
 
-const pad = createPalettePad(
-  {
-    pad: $<HTMLElement>('#pad'),
-    inner: $<HTMLElement>('#padInner'),
-    grid: $<HTMLElement>('#padGrid'),
-    dot: $<HTMLElement>('#padDot'),
-  },
-  (value) => {
-    state.grade = value;
-    scheduleDraw();
-  },
-);
-
-resetEl.addEventListener('click', () => pad.reset());
+resetEl.addEventListener('click', () => {
+  state.grade = { ...NEUTRAL };
+  pad.set(NEUTRAL);
+  draw();
+});
 
 styleEl.addEventListener('click', () => {
   const index = STYLES.findIndex((item) => item.id === state.style);
@@ -459,10 +609,40 @@ saveEl.addEventListener('click', () => {
   void savePhoto();
 });
 
+aiOpenEl.addEventListener('click', openAi);
+aiCancelEl.addEventListener('click', closeAi);
+aiApplyEl.addEventListener('click', () => {
+  state.grade = effectiveGrade();
+  closeAi();
+});
+aiLighterEl.addEventListener('click', () => {
+  ai.amount = ai.amount < 1 ? 1 : 0.5;
+  renderAi();
+  syncPad();
+  draw();
+});
+aiBeforeEl.addEventListener('pointerdown', (event) => {
+  aiBeforeEl.setPointerCapture(event.pointerId);
+  ai.holding = true;
+  draw();
+});
+const endHold = (): void => {
+  if (!ai.holding) return;
+  ai.holding = false;
+  draw();
+};
+aiBeforeEl.addEventListener('pointerup', endHold);
+aiBeforeEl.addEventListener('pointercancel', endHold);
+
+aiFormEl.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = aiInputEl.value.trim();
+  if (text) void requestSuggestion(text);
+});
+
 function setPadOpen(open: boolean): void {
-  padRowEl.hidden = !open;
-  styleEl.hidden = !open;
-  reopenEl.hidden = open;
+  state.padOpen = open;
+  updateUi();
   layout();
 }
 
@@ -492,6 +672,7 @@ new ResizeObserver(() => layout()).observe(appEl);
 
 renderStyle();
 renderSources();
-updateUi();
+renderAiChips();
+renderAi();
 layout();
 void enterCamera();
