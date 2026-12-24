@@ -16,6 +16,7 @@
     <main id="app">
       <div class="frame show-grid" id="frame">
         <canvas id="view"></canvas>
+        <div class="ratio-mask" id="ratioMask" hidden></div>
         <div class="focus-box" id="focusBox" hidden>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <circle cx="12" cy="12" r="4" />
@@ -38,6 +39,13 @@
           </button>
           <output class="readout" id="readout"></output>
           <div class="cam-right">
+            <button class="cam-btn" id="ratioBtn" type="button" aria-label="画幅比例" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="6" width="16" height="12" rx="2" />
+                <path d="M8 6v12M16 6v12" />
+              </svg>
+              <span class="ratio-tag" id="ratioTag" hidden></span>
+            </button>
             <button class="cam-btn" id="gridBtn" type="button" aria-label="网格" aria-pressed="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
                 <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -61,6 +69,25 @@
               </svg>
             </button>
           </div>
+        </div>
+        <!-- 画幅比例选择：全屏 / 4:3 / 1:1 / 16:9 -->
+        <div class="ratio-bar" id="ratioBar" hidden>
+          <button class="ratio-opt on" data-ratio="full" type="button">
+            <span class="ratio-glyph ratio-full"></span>
+            <span>全屏</span>
+          </button>
+          <button class="ratio-opt" data-ratio="4:3" type="button">
+            <span class="ratio-glyph ratio-4-3"></span>
+            <span>4:3</span>
+          </button>
+          <button class="ratio-opt" data-ratio="1:1" type="button">
+            <span class="ratio-glyph ratio-1-1"></span>
+            <span>1:1</span>
+          </button>
+          <button class="ratio-opt" data-ratio="16:9" type="button">
+            <span class="ratio-glyph ratio-16-9"></span>
+            <span>16:9</span>
+          </button>
         </div>
         <p class="status" id="status"></p>
       </header>

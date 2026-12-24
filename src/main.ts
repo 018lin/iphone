@@ -75,6 +75,9 @@ const statusEl = $<HTMLElement>('#status');
 const importEl = $<HTMLButtonElement>('#import');
 const flashBtnEl = $<HTMLButtonElement>('#flashBtn');
 const flashBadgeEl = $<HTMLElement>('#flashBadge');
+const ratioBtnEl = $<HTMLButtonElement>('#ratioBtn');
+const ratioTagEl = $<HTMLElement>('#ratioTag');
+const ratioBarEl = $<HTMLElement>('#ratioBar');
 const gridBtnEl = $<HTMLButtonElement>('#gridBtn');
 const styleEl = $<HTMLButtonElement>('#style');
 const styleStripEl = $<HTMLElement>('#styleStrip');
@@ -86,6 +89,7 @@ const flipEl = $<HTMLButtonElement>('#flip');
 const thumbEl = $<HTMLButtonElement>('#thumb');
 const modeStripEl = $<HTMLElement>('#modeStrip');
 const focusBoxEl = $<HTMLElement>('#focusBox');
+const ratioMaskEl = $<HTMLElement>('#ratioMask');
 const actionsEl = $<HTMLElement>('#actions');
 const retakeEl = $<HTMLButtonElement>('#retake');
 const recIndicatorEl = $<HTMLElement>('#recIndicator');
@@ -145,6 +149,8 @@ const state: {
   padOpen: boolean;
   adjustOpen: boolean;
   shootMode: 'photo' | 'video';
+  ratio: 'full' | '4:3' | '1:1' | '16:9';
+  ratioOpen: boolean;
   flash: 'auto' | 'on' | 'off';
   grid: boolean;
 } = {
@@ -159,8 +165,17 @@ const state: {
   padOpen: true,
   adjustOpen: false,
   shootMode: 'photo',
+  ratio: 'full',
+  ratioOpen: false,
   flash: 'auto',
   grid: true,
+};
+
+/** 画幅比例对应的宽高比；full 时铺满取景框 */
+const RATIO_VALUES: Record<Exclude<typeof state.ratio, 'full'>, number> = {
+  '4:3': 4 / 3,
+  '1:1': 1,
+  '16:9': 16 / 9,
 };
 
 // AI 调色：预览期间不改动 state.grade，取消就是什么都不变
@@ -429,7 +444,17 @@ function updateUi(): void {
 
   gridBtnEl.setAttribute('aria-pressed', String(state.grid));
   gridBtnEl.hidden = !live;
-  frameEl.classList.toggle('show-grid', state.grid && live);
+  syncRatio();
+  ratioBtnEl.hidden = !live;
+  ratioBtnEl.setAttribute('aria-expanded', String(state.ratioOpen));
+  ratioBtnEl.classList.toggle('active', state.ratio !== 'full');
+  ratioTagEl.hidden = state.ratio === 'full';
+  ratioTagEl.textContent = state.ratio === 'full' ? '' : state.ratio;
+  ratioBarEl.hidden = !live || !state.ratioOpen;
+  for (const button of ratioBarEl.querySelectorAll<HTMLButtonElement>('.ratio-opt')) {
+    const active = button.dataset.ratio === state.ratio;
+    button.classList.toggle('on', active);
+  }
   flashBtnEl.classList.toggle('active', state.flash === 'on');
   flashBadgeEl.hidden = state.flash === 'off';
   flashBtnEl.title = state.flash === 'on' ? '闪光灯：开' : state.flash === 'off' ? '闪光灯：关' : '闪光灯：自动';
@@ -447,8 +472,34 @@ function renderAi(): void {
   updateUi();
 }
 
+/** 画幅裁切窗口（相对取景框的 CSS 像素），full 时返回 null */
+function ratioRect(): { left: number; top: number; width: number; height: number } | null {
+  if (state.ratio === 'full' || state.mode !== 'camera') return null;
+  const target = RATIO_VALUES[state.ratio];
+  const vw = frameEl.clientWidth;
+  const vh = frameEl.clientHeight;
+  const width = vw / vh > target ? vh * target : vw;
+  const height = width / target;
+  return { left: (vw - width) / 2, top: (vh - height) / 2, width, height };
+}
+
+function syncRatio(): void {
+  const rect = ratioRect();
+  ratioMaskEl.hidden = !rect;
+  if (rect) {
+    ratioMaskEl.style.left = `${rect.left}px`;
+    ratioMaskEl.style.top = `${rect.top}px`;
+    ratioMaskEl.style.width = `${rect.width}px`;
+    ratioMaskEl.style.height = `${rect.height}px`;
+  }
+  const showGrid = state.grid && state.mode === 'camera';
+  ratioMaskEl.classList.toggle('show-grid', showGrid && !!rect);
+  frameEl.classList.toggle('show-grid', showGrid && !rect);
+}
+
 function layout(): void {
   renderer.resize();
+  syncRatio();
   draw();
 }
 
@@ -585,10 +636,13 @@ function grabFrame(): HTMLCanvasElement | null {
   if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return null;
   const sourceWidth = videoEl.videoWidth;
   const sourceHeight = videoEl.videoHeight;
-  // 与预览同一套裁切：拍下来的就是框里看到的
+  // 与预览同一套裁切，再套用画幅比例窗口：拍下来的就是白框里看到的
   const crop = coverCrop(sourceWidth, sourceHeight, canvas.width, canvas.height);
-  const width = sourceWidth * crop.x;
-  const height = sourceHeight * crop.y;
+  const rect = ratioRect();
+  const fw = rect ? rect.width / frameEl.clientWidth : 1;
+  const fh = rect ? rect.height / frameEl.clientHeight : 1;
+  const width = sourceWidth * crop.x * fw;
+  const height = sourceHeight * crop.y * fh;
   const x = (sourceWidth - width) / 2;
   const y = (sourceHeight - height) / 2;
 
@@ -1127,6 +1181,23 @@ gridBtnEl.addEventListener('click', () => {
   state.grid = !state.grid;
   updateUi();
 });
+
+// 画幅比例：弹出选项 / 选中比例
+ratioBtnEl.addEventListener('click', () => {
+  state.ratioOpen = !state.ratioOpen;
+  updateUi();
+});
+for (const button of ratioBarEl.querySelectorAll<HTMLButtonElement>('.ratio-opt')) {
+  button.addEventListener('click', () => {
+    const ratio = button.dataset.ratio;
+    if (ratio === 'full' || ratio === '4:3' || ratio === '1:1' || ratio === '16:9') {
+      state.ratio = ratio;
+    }
+    state.ratioOpen = false;
+    updateUi();
+    layout();
+  });
+}
 
 // 左下缩略图：对应 iPhone 的相册入口，点击导入照片
 thumbEl.addEventListener('click', () => fileEl.click());
