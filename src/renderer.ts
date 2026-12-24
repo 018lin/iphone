@@ -6,9 +6,10 @@ export interface RenderParams {
   tint: readonly [number, number, number];
   tintAmount: number;
   bypass: boolean;
+  mirror: boolean;
 }
 
-const UNIFORMS = ['uSource', 'uCrop', 'uTone', 'uColor', 'uTint', 'uTintAmount', 'uBypass'];
+const UNIFORMS = ['uSource', 'uCrop', 'uTone', 'uColor', 'uTint', 'uTintAmount', 'uBypass', 'uMirror'];
 
 export class GradeRenderer {
   private readonly gl: WebGL2RenderingContext;
@@ -109,6 +110,7 @@ export class GradeRenderer {
     gl.uniform3f(this.uniform('uTint'), params.tint[0], params.tint[1], params.tint[2]);
     gl.uniform1f(this.uniform('uTintAmount'), params.tintAmount);
     gl.uniform1f(this.uniform('uBypass'), params.bypass ? 1 : 0);
+    gl.uniform1f(this.uniform('uMirror'), params.mirror ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

@@ -20,11 +20,13 @@ uniform float uColor;
 uniform vec3 uTint;
 uniform float uTintAmount;
 uniform float uBypass;
+uniform float uMirror;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 void main() {
   vec2 uv = (vUv - 0.5) * uCrop + 0.5;
+  if (uMirror > 0.5) uv.x = 1.0 - uv.x;
   uv.y = 1.0 - uv.y;
   vec3 src = texture(uSource, uv).rgb;
 

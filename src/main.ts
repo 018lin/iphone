@@ -1,5 +1,5 @@
 import './style.css';
-import { closeCamera, describeCameraFailure, openCamera } from './camera';
+import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer } from './renderer';
 import { STYLES, type Grade, type StyleId } from './state';
@@ -50,6 +50,7 @@ const styleEl = $<HTMLButtonElement>('#style');
 const styleNameEl = $<HTMLElement>('#styleName');
 const styleDotsEl = $<HTMLElement>('#styleDots');
 const shutterEl = $<HTMLButtonElement>('#shutter');
+const flipEl = $<HTMLButtonElement>('#flip');
 const actionsEl = $<HTMLElement>('#actions');
 const retakeEl = $<HTMLButtonElement>('#retake');
 const saveEl = $<HTMLButtonElement>('#save');
@@ -80,6 +81,7 @@ const state: {
   grade: Grade;
   bypass: boolean;
   cameraAvailable: boolean;
+  facing: Facing;
 } = {
   mode: 'camera',
   origin: 'sample',
@@ -88,6 +90,7 @@ const state: {
   grade: { tone: 0, color: 0 },
   bypass: false,
   cameraAvailable: true,
+  facing: 'environment',
 };
 
 let stream: MediaStream | null = null;
@@ -102,6 +105,7 @@ function currentParams(): {
   tint: readonly [number, number, number];
   tintAmount: number;
   bypass: boolean;
+  mirror: boolean;
 } {
   const style = STYLES.find((item) => item.id === state.style) ?? STYLES[0];
   return {
@@ -110,6 +114,8 @@ function currentParams(): {
     tint: style.tint,
     tintAmount: style.tintAmount,
     bypass: state.bypass,
+    // 前置按镜像显示和保存，跟系统相机一致；定格后的照片已经镜像过，不再重复
+    mirror: state.mode === 'camera' && state.facing === 'user',
   };
 }
 
@@ -141,12 +147,16 @@ function scheduleDraw(): void {
   });
 }
 
-function drawBackdrop(source: CanvasImageSource): void {
+function drawBackdrop(source: CanvasImageSource, mirror = false): void {
   const context = backdrop.getContext('2d');
   if (!context) return;
   // 画得很小再拉伸铺满，等于一次免费的模糊；不用 CSS 滤镜，iOS 上才不卡
   backdrop.width = 24;
   backdrop.height = 32;
+  if (mirror) {
+    context.translate(24, 0);
+    context.scale(-1, 1);
+  }
   context.drawImage(source, 0, 0, 24, 32);
 }
 
@@ -188,6 +198,7 @@ function renderStyle(): void {
 function updateUi(): void {
   const live = state.mode === 'camera';
   shutterEl.hidden = !live;
+  flipEl.hidden = !live;
   actionsEl.hidden = live;
   // 相机从没打开过时，这个按钮就是入口，需要显眼
   const entry = !state.cameraAvailable && state.origin !== 'capture';
@@ -230,7 +241,7 @@ function startLoop(): void {
       renderer.setSource(videoEl, videoEl.videoWidth, videoEl.videoHeight);
       renderer.render(currentParams());
       if (now - lastBackdropAt > 1000) {
-        drawBackdrop(videoEl);
+        drawBackdrop(videoEl, state.facing === 'user');
         lastBackdropAt = now;
       }
     }
@@ -274,7 +285,7 @@ async function enterCamera(userInitiated = false): Promise<void> {
   let opened = false;
   let failure = '';
   try {
-    stream = await openCamera(videoEl);
+    stream = await openCamera(videoEl, state.facing);
     opened = true;
   } catch (error) {
     stream = null;
@@ -330,6 +341,10 @@ function capture(): void {
   photo.height = Math.max(1, Math.round(height));
   const context = photo.getContext('2d');
   if (!context) return;
+  if (state.facing === 'user') {
+    context.translate(photo.width, 0);
+    context.scale(-1, 1);
+  }
   context.drawImage(videoEl, x, y, width, height, 0, 0, photo.width, photo.height);
 
   flashEl.classList.remove('on');
@@ -427,6 +442,16 @@ styleEl.addEventListener('click', () => {
 });
 
 shutterEl.addEventListener('click', capture);
+flipEl.addEventListener('click', async () => {
+  const previous = state.facing;
+  state.facing = previous === 'environment' ? 'user' : 'environment';
+  await enterCamera(true);
+  if (state.cameraAvailable) return;
+  // 换不了就换回原来的摄像头，别把人留在样张上
+  state.facing = previous;
+  await enterCamera(true);
+  statusEl.textContent = '切换失败，已换回原来的摄像头';
+});
 retakeEl.addEventListener('click', () => {
   void enterCamera(true);
 });

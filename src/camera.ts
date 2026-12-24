@@ -1,11 +1,13 @@
-export async function openCamera(video: HTMLVideoElement): Promise<MediaStream> {
+export type Facing = 'environment' | 'user';
+
+export async function openCamera(video: HTMLVideoElement, facing: Facing): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('当前环境无法调用相机');
   }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
-      facingMode: { ideal: 'environment' },
+      facingMode: { ideal: facing },
       width: { ideal: 1920 },
       height: { ideal: 1440 },
     },

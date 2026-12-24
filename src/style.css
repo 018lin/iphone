@@ -232,10 +232,19 @@ body {
 }
 
 .shoot {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   height: 72px;
+}
+
+.flip {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .shutter {
