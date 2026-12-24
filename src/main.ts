@@ -65,8 +65,6 @@ function $<T extends HTMLElement>(selector: string): T {
 }
 
 const appEl = $<HTMLElement>('#app');
-const topEl = $<HTMLElement>('#top');
-const dockEl = $<HTMLElement>('#dock');
 const frameEl = $<HTMLElement>('#frame');
 const canvas = $<HTMLCanvasElement>('#view');
 const backdrop = $<HTMLCanvasElement>('#backdrop');
@@ -175,9 +173,13 @@ const state: {
   grid: true,
 };
 
-/** iPhone 原生三档宽高比，点按「宽高比」循环切换；4:3 为传感器原生比例不裁切 */
+/**
+ * iPhone 原生三档宽高比，标签按「长边:短边」（传感器横向）定义，
+ * 竖握时取景框随屏幕方向旋转：4:3→3:4、1:1→1:1、16:9→9:16。
+ */
 const RATIOS = ['4:3', '1:1', '16:9'] as const;
-const RATIO_VALUES: Record<Exclude<typeof state.ratio, '4:3'>, number> = {
+const RATIO_VALUES: Record<typeof state.ratio, number> = {
+  '4:3': 4 / 3,
   '1:1': 1,
   '16:9': 16 / 9,
 };
@@ -480,26 +482,26 @@ function renderAi(): void {
 }
 
 /**
- * 画幅裁切窗口（相对取景框的 CSS 像素）；4:3 为原生比例铺满取景框，返回 null。
- * 与 iPhone 一致：裁切框在「顶部工具栏下缘 ~ 底部控制区上缘」的可用取景区域内上下居中，
- * 宽度撑满取景宽度，而非相对整个屏幕居中，避免上方留白过大、下方贴住快门。
+ * 画幅裁切窗口（相对取景框的 CSS 像素），对齐 iPhone 竖/横握行为：
+ * 标签按长边:短边，竖握时把比例旋转为 3:4 / 1:1 / 9:16，取景框在整屏内等比居中，
+ * 上下（或左右）黑条对称，与 iPhone「取景框外」一致。
  */
 function ratioRect(): { left: number; top: number; width: number; height: number } | null {
-  if (state.ratio === '4:3' || state.mode !== 'camera') return null;
-  const target = RATIO_VALUES[state.ratio];
+  if (state.mode !== 'camera') return null;
   const frame = frameEl.getBoundingClientRect();
-  const top = Math.max(0, topEl.getBoundingClientRect().bottom - frame.top) + 8;
-  const bottom = Math.min(frame.height, dockEl.getBoundingClientRect().top - frame.top) - 8;
-  const availH = Math.max(1, bottom - top);
-  const centerY = (top + bottom) / 2;
-
-  let width = frame.width;
-  let height = width / target;
-  if (height > availH) {
-    height = availH;
+  const gray = RATIO_VALUES[state.ratio];
+  // 竖屏取景：把 4:3 / 16:9 旋转为 3:4 / 9:16；横屏保持原样
+  const target = frame.height > frame.width ? 1 / gray : gray;
+  let width: number;
+  let height: number;
+  if (frame.width / frame.height > target) {
+    height = frame.height;
     width = height * target;
+  } else {
+    width = frame.width;
+    height = width / target;
   }
-  return { left: (frame.width - width) / 2, top: centerY - height / 2, width, height };
+  return { left: (frame.width - width) / 2, top: (frame.height - height) / 2, width, height };
 }
 
 function syncRatio(): void {
