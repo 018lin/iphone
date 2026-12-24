@@ -10,10 +10,11 @@
     <title>相机</title>
   </head>
   <body>
-    <canvas id="backdrop"></canvas>
-    <video id="camera" playsinline muted autoplay></video>
+    <div class="device" id="device">
+      <canvas id="backdrop"></canvas>
+      <video id="camera" playsinline muted autoplay></video>
 
-    <main id="app">
+      <main id="app">
       <div class="frame show-grid" id="frame">
         <canvas id="view"></canvas>
         <div class="ratio-mask" id="ratioMask" hidden></div>
@@ -197,9 +198,11 @@
 
         <button class="pill" id="reopen" type="button" hidden>调色</button>
       </footer>
-    </main>
+      </main>
 
-    <div class="flash" id="flash"></div>
+      <div class="flash" id="flash"></div>
+      <div class="home-indicator" aria-hidden="true"></div>
+    </div>
     <input id="file" type="file" accept="image/*" hidden />
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -9,6 +9,11 @@
   --liquid-edge: rgba(255, 255, 255, 0.18);
   --accent: #ffd60a;
   --accent-soft: rgba(255, 214, 10, 0.28);
+  /* 安全区：真机取系统值，桌面模拟灵动岛/底部指示条 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 * {
@@ -27,6 +32,8 @@ body {
 }
 
 body {
+  display: grid;
+  place-items: center;
   background: #000;
   color: var(--text);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
@@ -37,8 +44,77 @@ body {
   -webkit-user-select: none;
 }
 
+/* iPhone 屏幕容器：真机铺满全屏；桌面端锁定 19.5:9 竖屏比例居中显示，避免拉伸 */
+.device {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background: #000;
+}
+
+/* 桌面 / 平板宽屏：按 iPhone 19.5:9 比例居中，并模拟灵动岛与底部安全区 */
+@media (min-width: 600px) and (min-height: 420px) {
+  body {
+    background: #101012;
+  }
+
+  .device {
+    --safe-top: 54px;
+    --safe-bottom: 24px;
+    width: min(calc((100dvh - 32px) * 9 / 19.5), 430px);
+    aspect-ratio: 9 / 19.5;
+    height: auto;
+    border-radius: 44px;
+    box-shadow: 0 0 0 10px #1c1c1e, 0 0 0 12px #38383a, 0 24px 70px rgba(0, 0, 0, 0.7);
+  }
+}
+
+/* 灵动岛（桌面模拟），真机由系统状态栏覆盖 */
+.device::before {
+  content: '';
+  position: absolute;
+  top: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 108px;
+  height: 30px;
+  border-radius: 999px;
+  background: #000;
+  z-index: 8;
+  pointer-events: none;
+  display: none;
+}
+
+@media (min-width: 600px) and (min-height: 420px) {
+  .device::before {
+    display: block;
+  }
+}
+
+/* 底部主屏指示条（桌面模拟） */
+.home-indicator {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  width: 134px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  z-index: 8;
+  pointer-events: none;
+  display: none;
+}
+
+@media (min-width: 600px) and (min-height: 420px) {
+  .home-indicator {
+    display: block;
+  }
+}
+
 #backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -51,7 +127,7 @@ body {
 }
 
 #camera {
-  position: fixed;
+  position: absolute;
   left: 0;
   top: 0;
   width: 2px;
@@ -61,7 +137,7 @@ body {
 }
 
 #app {
-  position: fixed;
+  position: absolute;
   inset: 0;
   overflow: hidden;
   background: #000;
@@ -172,7 +248,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: max(10px, env(safe-area-inset-top)) 14px 0;
+  padding: calc(var(--safe-top) + 10px) calc(var(--safe-right) + 14px) 0
+    calc(var(--safe-left) + 14px);
   z-index: 5;
 }
 
@@ -379,7 +456,8 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 0 12px max(10px, env(safe-area-inset-bottom));
+  padding: 0 calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 10px)
+    calc(var(--safe-left) + 12px);
   z-index: 5;
 }
 
@@ -921,7 +999,7 @@ body {
 }
 
 .flash {
-  position: fixed;
+  position: absolute;
   inset: 0;
   background: #fff;
   opacity: 0;
