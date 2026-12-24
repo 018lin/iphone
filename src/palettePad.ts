@@ -28,30 +28,36 @@ export function createPalettePad(
   }
 
   const value: Grade = { tone: 0, color: 0 };
+  let rect = inner.getBoundingClientRect();
   let highlighted: HTMLElement[] = [];
+  let highlightedRow = -1;
+  let highlightedColumn = -1;
 
   const apply = (next: Grade, emit: boolean): void => {
     value.tone = clampUnit(next.tone);
     value.color = clampUnit(next.color);
-    dot.style.left = `${(value.color + 1) * 50}%`;
-    dot.style.top = `${(1 - value.tone) * 50}%`;
 
-    // 当前所在的一行一列点亮成十字，方便看出拖到了哪里
+    // 用 transform 移动圆点，拖动时不触发重排
+    dot.style.transform = `translate(${((value.color + 1) / 2) * rect.width}px, ${((1 - value.tone) / 2) * rect.height}px)`;
+
+    // 当前所在的一行一列点亮成十字，格子没变就不动 DOM
     const column = Math.round(((value.color + 1) / 2) * (GRID - 1));
     const row = Math.round(((1 - value.tone) / 2) * (GRID - 1));
-    const nextHighlighted: HTMLElement[] = [];
-    for (let i = 0; i < GRID; i++) {
-      nextHighlighted.push(cells[row * GRID + i], cells[i * GRID + column]);
+    if (row !== highlightedRow || column !== highlightedColumn) {
+      for (const cell of highlighted) cell.classList.remove('on');
+      highlighted = [];
+      for (let i = 0; i < GRID; i++) {
+        highlighted.push(cells[row * GRID + i], cells[i * GRID + column]);
+      }
+      for (const cell of highlighted) cell.classList.add('on');
+      highlightedRow = row;
+      highlightedColumn = column;
     }
-    for (const cell of highlighted) cell.classList.remove('on');
-    for (const cell of nextHighlighted) cell.classList.add('on');
-    highlighted = nextHighlighted;
 
     if (emit) onChange({ tone: value.tone, color: value.color });
   };
 
   const fromPointer = (event: PointerEvent): void => {
-    const rect = inner.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width;
     const y = (event.clientY - rect.top) / rect.height;
     apply({ color: round2(clampUnit(x * 2 - 1)), tone: round2(clampUnit(1 - y * 2)) }, true);
@@ -61,6 +67,7 @@ export function createPalettePad(
   pad.addEventListener('pointerdown', (event) => {
     dragging = true;
     pad.setPointerCapture(event.pointerId);
+    rect = inner.getBoundingClientRect();
     fromPointer(event);
   });
   pad.addEventListener('pointermove', (event) => {
@@ -73,6 +80,11 @@ export function createPalettePad(
   pad.addEventListener('pointercancel', stop);
   pad.addEventListener('lostpointercapture', stop);
   pad.addEventListener('dblclick', () => apply({ tone: 0, color: 0 }, true));
+
+  new ResizeObserver(() => {
+    rect = inner.getBoundingClientRect();
+    apply({ tone: value.tone, color: value.color }, false);
+  }).observe(inner);
 
   apply({ tone: 0, color: 0 }, false);
 

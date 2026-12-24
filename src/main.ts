@@ -1,5 +1,5 @@
 import './style.css';
-import { closeCamera, openCamera } from './camera';
+import { closeCamera, describeCameraFailure, openCamera } from './camera';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer } from './renderer';
 import { STYLES, type Grade, type StyleId } from './state';
@@ -126,16 +126,28 @@ function readoutItem(label: string, value: number): HTMLElement {
 }
 
 function draw(): void {
-  renderer.render(currentParams());
+  // 相机模式下由逐帧循环负责渲染，这里只更新读数
+  if (state.mode === 'still') renderer.render(currentParams());
   readoutEl.replaceChildren(readoutItem('色调', state.grade.tone), readoutItem('颜色', state.grade.color));
+}
+
+let drawQueued = false;
+function scheduleDraw(): void {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => {
+    drawQueued = false;
+    draw();
+  });
 }
 
 function drawBackdrop(source: CanvasImageSource): void {
   const context = backdrop.getContext('2d');
   if (!context) return;
-  backdrop.width = 48;
-  backdrop.height = 64;
-  context.drawImage(source, 0, 0, 48, 64);
+  // 画得很小再拉伸铺满，等于一次免费的模糊；不用 CSS 滤镜，iOS 上才不卡
+  backdrop.width = 24;
+  backdrop.height = 32;
+  context.drawImage(source, 0, 0, 24, 32);
 }
 
 function chip(label: string, active: boolean, onClick: () => void): HTMLButtonElement {
@@ -152,9 +164,6 @@ function renderSources(): void {
   sourcesEl.hidden = state.cameraAvailable;
   if (state.cameraAvailable) return;
   sourcesEl.replaceChildren(
-    chip('相机', false, () => {
-      void enterCamera();
-    }),
     ...SAMPLES.map((sample) =>
       chip(sample.label, state.origin === 'sample' && state.sampleId === sample.id, () => {
         state.sampleId = sample.id;
@@ -180,7 +189,11 @@ function updateUi(): void {
   const live = state.mode === 'camera';
   shutterEl.hidden = !live;
   actionsEl.hidden = live;
-  retakeEl.textContent = state.origin === 'capture' ? '重拍' : '返回相机';
+  // 相机从没打开过时，这个按钮就是入口，需要显眼
+  const entry = !state.cameraAvailable && state.origin !== 'capture';
+  retakeEl.textContent = state.origin === 'capture' ? '重拍' : entry ? '开启相机' : '返回相机';
+  retakeEl.classList.toggle('primary', entry);
+  saveEl.classList.toggle('primary', !entry);
 }
 
 function fitFrame(): void {
@@ -256,21 +269,30 @@ async function loadSample(sample: Sample): Promise<void> {
   }
 }
 
-async function enterCamera(): Promise<void> {
+async function enterCamera(userInitiated = false): Promise<void> {
   stopCamera();
   let opened = false;
+  let failure = '';
   try {
     stream = await openCamera(videoEl);
     opened = true;
-  } catch {
+  } catch (error) {
     stream = null;
+    failure = describeCameraFailure(error);
   }
   state.cameraAvailable = opened;
 
   if (!opened) {
-    statusEl.textContent = '无法使用相机，先用样张或导入照片试试';
     renderSources();
     if (!still) await loadSample(SAMPLES[0]);
+    // 放在样张加载之后设置，否则会被 showStill 清掉。
+    // iOS 常常要求用户点一下才允许申请相机，所以自动尝试失败时先引导点击，不急着报错。
+    statusEl.textContent =
+      userInitiated || !window.isSecureContext
+        ? failure
+        : '点「开启相机」，浏览器会询问是否允许访问相机';
+    updateUi();
+    layout();
     return;
   }
 
@@ -391,7 +413,7 @@ const pad = createPalettePad(
   },
   (value) => {
     state.grade = value;
-    draw();
+    scheduleDraw();
   },
 );
 
@@ -406,7 +428,7 @@ styleEl.addEventListener('click', () => {
 
 shutterEl.addEventListener('click', capture);
 retakeEl.addEventListener('click', () => {
-  void enterCamera();
+  void enterCamera(true);
 });
 saveEl.addEventListener('click', () => {
   void savePhoto();
