@@ -612,6 +612,8 @@ function capture(): void {
   flashEl.classList.add('on');
 
   showStill(photo, photo.width, photo.height, 'capture');
+  // 按下快门即自动保存：iOS 走系统分享「存储图像」，其它浏览器下载到相册/文件
+  void savePhoto();
 }
 
 async function loadPhoto(file: File): Promise<ImageBitmap> {

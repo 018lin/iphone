@@ -1,6 +1,7 @@
 /** iPhone 摄影风格：底色（5）→ 标准 → 情境（9） */
 export type PhotoStyleId =
   | 'coolRose'
+  | 'coolBlue'
   | 'neutral'
   | 'roseGold'
   | 'gold'
@@ -48,6 +49,14 @@ export const PHOTO_STYLES: readonly PhotoStyleDef[] = [
     group: 'undertone',
     swatch: 'linear-gradient(135deg, #d9a7b0, #b48a9c)',
     base: { temperature: -0.16, tint: 0.22, vibrance: 0.04 },
+    tone: 0, color: 0, palette: 1,
+  },
+  {
+    id: 'coolBlue',
+    label: '冷蓝',
+    group: 'undertone',
+    swatch: 'linear-gradient(135deg, #9fc4e8, #5b86bd)',
+    base: { temperature: -0.46, tint: -0.08, vibrance: 0.06, clarity: 0.04 },
     tone: 0, color: 0, palette: 1,
   },
   {
