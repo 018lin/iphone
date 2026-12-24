@@ -295,35 +295,34 @@ body {
   z-index: 5;
 }
 
-/* ── 变焦倍数 ── */
-.zoom-row {
-  display: flex;
+/* 录制指示器 */
+.rec-indicator {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-}
-
-.zoom-pill {
-  appearance: none;
-  min-width: 42px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--liquid-edge);
+  padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.36);
-  color: var(--text);
-  font: inherit;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
-.zoom-pill.on {
-  color: var(--accent);
-  border-color: rgba(255, 214, 10, 0.5);
-  background: rgba(255, 214, 10, 0.12);
+.rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff3b30;
+  animation: rec-blink 1s ease-in-out infinite;
+}
+
+@keyframes rec-blink {
+  50% {
+    opacity: 0.25;
+  }
 }
 
 /* ── 快门行：左缩略图 · 中快门 · 右翻转 ── */
@@ -392,6 +391,30 @@ body {
 
 .shutter:active::after {
   transform: scale(0.86);
+}
+
+/* 视频模式：红色录制按钮 */
+.shutter.video {
+  border-color: #ff453a;
+}
+
+.shutter.video::after {
+  width: 56px;
+  height: 56px;
+  background: #ff453a;
+  border-radius: 50%;
+  transition: border-radius 160ms ease, transform 120ms ease;
+}
+
+.shutter.video:active::after {
+  transform: scale(0.86);
+}
+
+.shutter.recording::after {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  transform: none;
 }
 
 .flip {

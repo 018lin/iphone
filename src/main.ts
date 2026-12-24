@@ -83,12 +83,12 @@ const intensityEl = $<HTMLInputElement>('#intensity');
 const shutterEl = $<HTMLButtonElement>('#shutter');
 const flipEl = $<HTMLButtonElement>('#flip');
 const thumbEl = $<HTMLButtonElement>('#thumb');
-const zoomRowEl = $<HTMLElement>('#zoomRow');
 const modeStripEl = $<HTMLElement>('#modeStrip');
 const focusBoxEl = $<HTMLElement>('#focusBox');
 const actionsEl = $<HTMLElement>('#actions');
 const retakeEl = $<HTMLButtonElement>('#retake');
-const saveEl = $<HTMLButtonElement>('#save');
+const recIndicatorEl = $<HTMLElement>('#recIndicator');
+const recTimeEl = $<HTMLElement>('#recTime');
 const padRowEl = $<HTMLElement>('#padRow');
 const adjustOpenEl = $<HTMLButtonElement>('#adjustOpen');
 const adjustPanelEl = $<HTMLElement>('#adjust');
@@ -143,7 +143,7 @@ const state: {
   facing: Facing;
   padOpen: boolean;
   adjustOpen: boolean;
-  zoom: number;
+  shootMode: 'photo' | 'video';
   flash: 'auto' | 'on' | 'off';
   grid: boolean;
 } = {
@@ -157,7 +157,7 @@ const state: {
   facing: 'environment',
   padOpen: true,
   adjustOpen: false,
-  zoom: 1,
+  shootMode: 'photo',
   flash: 'auto',
   grid: true,
 };
@@ -239,7 +239,6 @@ function currentParams() {
   return {
     ...effectiveGrade(),
     bypass: state.bypass,
-    zoom: state.zoom,
     // 前置按镜像显示和保存，跟系统相机一致；定格后的照片已经镜像过，不再重复
     mirror: state.mode === 'camera' && state.facing === 'user',
   };
@@ -399,15 +398,19 @@ function updateUi(): void {
   const live = state.mode === 'camera';
   shutterEl.hidden = !live;
   flipEl.hidden = !live;
-  zoomRowEl.hidden = !live;
   thumbEl.hidden = !live;
   actionsEl.hidden = live;
 
-  // 相机从没打开过时，这个按钮就是入口，需要显眼
-  const entry = !state.cameraAvailable && state.origin !== 'capture';
-  retakeEl.textContent = state.origin === 'capture' ? '重拍' : entry ? '开启相机' : '返回相机';
-  retakeEl.classList.toggle('primary', entry);
-  saveEl.classList.toggle('primary', !entry);
+  // 非相机状态（导入/样张）用「返回相机」回到取景
+  retakeEl.textContent = state.origin === 'capture' ? '返回相机' : '开启相机';
+
+  shutterEl.classList.toggle('video', state.shootMode === 'video');
+  shutterEl.setAttribute('aria-label', state.shootMode === 'video' ? '录制视频' : '拍照');
+  for (const button of modeStripEl.querySelectorAll<HTMLButtonElement>('.mode')) {
+    const active = button.dataset.mode === state.shootMode;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
 
   padRowEl.hidden = !state.padOpen || ai.open || state.adjustOpen;
   styleEl.hidden = ai.open || state.adjustOpen;
@@ -470,6 +473,8 @@ function startBackdropFrames(): void {
 function stopCamera(): void {
   cancelAnimationFrame(frameId);
   stopBackdropFrames();
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+  releaseVideoAudio();
   if (!stream) return;
   closeCamera(videoEl, stream);
   stream = null;
@@ -570,13 +575,12 @@ async function enterCamera(userInitiated = false): Promise<void> {
   startLoop();
 }
 
-function capture(): void {
-  if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return;
+function grabFrame(): HTMLCanvasElement | null {
+  if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return null;
   const sourceWidth = videoEl.videoWidth;
   const sourceHeight = videoEl.videoHeight;
-
-  // 与预览同一套裁切和变焦：拍下来的就是框里看到的
-  const crop = coverCrop(sourceWidth, sourceHeight, canvas.width, canvas.height, state.zoom);
+  // 与预览同一套裁切：拍下来的就是框里看到的
+  const crop = coverCrop(sourceWidth, sourceHeight, canvas.width, canvas.height);
   const width = sourceWidth * crop.x;
   const height = sourceHeight * crop.y;
   const x = (sourceWidth - width) / 2;
@@ -586,12 +590,40 @@ function capture(): void {
   photo.width = Math.max(1, Math.round(width));
   photo.height = Math.max(1, Math.round(height));
   const context = photo.getContext('2d');
-  if (!context) return;
+  if (!context) return null;
   if (state.facing === 'user') {
     context.translate(photo.width, 0);
     context.scale(-1, 1);
   }
   context.drawImage(videoEl, x, y, width, height, 0, 0, photo.width, photo.height);
+  return photo;
+}
+
+async function shareOrDownload(blob: Blob, name: string): Promise<void> {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function capture(): void {
+  if (state.shootMode === 'video') {
+    toggleRecording();
+    return;
+  }
+  const photo = grabFrame();
+  if (!photo) return;
 
   if (state.flash === 'on') {
     flashEl.classList.remove('on');
@@ -600,9 +632,15 @@ function capture(): void {
   }
 
   setThumb(photo.toDataURL('image/jpeg', 0.5));
-  showStill(photo, photo.width, photo.height, 'capture');
-  // 按下快门即自动保存：iOS 走系统分享「存储图像」，其它浏览器下载到相册/文件
-  void savePhoto();
+  // 拍照即自动保存，不进入定格预览，也不显示重拍/保存按钮
+  const params = { ...currentParams(), mirror: false };
+  exporter ??= new GradeRenderer(document.createElement('canvas'));
+  exporter.setSize(photo.width, photo.height);
+  exporter.setSource(photo, photo.width, photo.height);
+  exporter.render({ ...params, bypass: false });
+  void exporter.toBlob('image/jpeg', EXPORT_QUALITY).then((blob) => {
+    void shareOrDownload(blob, `photo-${fileStamp()}.jpg`);
+  });
 }
 
 function setThumb(url: string): void {
@@ -659,32 +697,105 @@ function fileStamp(): string {
   );
 }
 
-async function savePhoto(): Promise<void> {
-  if (!still) return;
-  const { source, width, height } = still;
-  exporter ??= new GradeRenderer(document.createElement('canvas'));
-  exporter.setSize(width, height);
-  exporter.setSource(source, width, height);
-  exporter.render({ ...currentParams(), bypass: false });
-  const blob = await exporter.toBlob('image/jpeg', EXPORT_QUALITY);
+const VIDEO_MIMES = [
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
 
-  const name = `photo-${fileStamp()}.jpg`;
-  const file = new File([blob], name, { type: 'image/jpeg' });
-  if (navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-    }
+let recorder: MediaRecorder | null = null;
+let recChunks: Blob[] = [];
+let recCanvasStream: MediaStream | null = null;
+let videoAudioStream: MediaStream | null = null;
+let recStartedAt = 0;
+let recTimer = 0;
+
+/** 进入视频模式时预取麦克风；拿不到就录无声视频，不阻塞快门 */
+function prepareVideoAudio(): void {
+  if (videoAudioStream) return;
+  void navigator.mediaDevices?.getUserMedia({ audio: true }).then(
+    (audio) => {
+      if (state.shootMode === 'video') {
+        videoAudioStream = audio;
+      } else {
+        audio.getTracks().forEach((track) => track.stop());
+      }
+    },
+    () => {
+      videoAudioStream = null;
+    },
+  );
+}
+
+function releaseVideoAudio(): void {
+  videoAudioStream?.getTracks().forEach((track) => track.stop());
+  videoAudioStream = null;
+}
+
+function toggleRecording(): void {
+  if (recorder && recorder.state !== 'inactive') {
+    recorder.stop();
+    return;
+  }
+  if (state.mode !== 'camera' || !stream || typeof MediaRecorder === 'undefined' ||
+      typeof canvas.captureStream !== 'function') {
+    statusEl.textContent = '当前浏览器不支持录制视频';
+    return;
   }
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const mimeType = VIDEO_MIMES.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
+  recCanvasStream = canvas.captureStream(30);
+  const tracks: MediaStreamTrack[] = [
+    ...recCanvasStream.getVideoTracks(),
+    ...(videoAudioStream?.getAudioTracks() ?? []),
+  ];
+  try {
+    recorder = new MediaRecorder(new MediaStream(tracks), {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 4_000_000,
+    });
+  } catch {
+    recCanvasStream.getTracks().forEach((track) => track.stop());
+    recCanvasStream = null;
+    statusEl.textContent = '无法开始录制视频';
+    return;
+  }
+
+  recChunks = [];
+  const activeRecorder = recorder;
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) recChunks.push(event.data);
+  };
+  recorder.onstop = () => {
+    const type = activeRecorder.mimeType || mimeType || 'video/webm';
+    const blob = new Blob(recChunks, { type });
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    recCanvasStream?.getTracks().forEach((track) => track.stop());
+    recCanvasStream = null;
+    recorder = null;
+    window.clearInterval(recTimer);
+    recIndicatorEl.hidden = true;
+    shutterEl.classList.remove('recording');
+    if (blob.size > 0) {
+      const frame = grabFrame();
+      if (frame) setThumb(frame.toDataURL('image/jpeg', 0.5));
+      void shareOrDownload(blob, `video-${fileStamp()}.${ext}`);
+    }
+  };
+
+  recStartedAt = Date.now();
+  recTimeEl.textContent = '00:00';
+  recIndicatorEl.hidden = false;
+  shutterEl.classList.add('recording');
+  recorder.start(250);
+  recTimer = window.setInterval(() => {
+    const seconds = Math.floor((Date.now() - recStartedAt) / 1000);
+    const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
+    const ss = String(seconds % 60).padStart(2, '0');
+    recTimeEl.textContent = `${mm}:${ss}`;
+  }, 250);
 }
 
 const pad = createPalettePad(
@@ -903,10 +1014,24 @@ flipEl.addEventListener('click', async () => {
   statusEl.textContent = '切换失败，已换回原来的摄像头';
 });
 retakeEl.addEventListener('click', () => {
+  // 没有保存按钮：若对导入/样张做过调色，回相机前自动保存成片
+  const grade = effectiveGrade();
+  const edited =
+    GRADE_KEYS.some((key) => Math.abs(grade[key]) >= 0.005) ||
+    state.style.id !== 'standard' ||
+    state.style.tone !== 0 ||
+    state.style.color !== 0 ||
+    state.style.palette !== 1;
+  if (state.mode === 'still' && still && edited) {
+    exporter ??= new GradeRenderer(document.createElement('canvas'));
+    exporter.setSize(still.width, still.height);
+    exporter.setSource(still.source, still.width, still.height);
+    exporter.render({ ...currentParams(), bypass: false });
+    void exporter.toBlob('image/jpeg', EXPORT_QUALITY).then((blob) => {
+      void shareOrDownload(blob, `photo-${fileStamp()}.jpg`);
+    });
+  }
   void enterCamera(true);
-});
-saveEl.addEventListener('click', () => {
-  void savePhoto();
 });
 
 aiOpenEl.addEventListener('click', openAi);
@@ -997,28 +1122,19 @@ gridBtnEl.addEventListener('click', () => {
   updateUi();
 });
 
-// 变焦倍数 0.5× / 1× / 2×
-for (const button of zoomRowEl.querySelectorAll<HTMLButtonElement>('.zoom-pill')) {
-  button.addEventListener('click', () => {
-    state.zoom = Number(button.dataset.zoom ?? '1');
-    for (const item of zoomRowEl.querySelectorAll('.zoom-pill')) {
-      item.classList.toggle('on', item === button);
-    }
-    draw();
-  });
-}
-
 // 左下缩略图：对应 iPhone 的相册入口，点击导入照片
 thumbEl.addEventListener('click', () => fileEl.click());
 
-// 模式条：仅支持照片模式，其余给出轻提示并保持选中「照片」
+// 模式条：视频 / 照片（不重启相机，仅切换快门行为）
 for (const button of modeStripEl.querySelectorAll<HTMLButtonElement>('.mode')) {
   button.addEventListener('click', () => {
-    if (button.dataset.mode === 'photo') return;
-    statusEl.textContent = '仅支持照片模式';
-    setTimeout(() => {
-      if (statusEl.textContent === '仅支持照片模式') statusEl.textContent = '';
-    }, 1400);
+    const next = button.dataset.mode === 'video' ? 'video' : 'photo';
+    if (next === state.shootMode) return;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    state.shootMode = next;
+    if (next === 'video') prepareVideoAudio();
+    else releaseVideoAudio();
+    updateUi();
   });
 }
 

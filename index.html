@@ -27,6 +27,9 @@
       <header class="top" id="top">
         <div class="sources" id="sources" hidden></div>
         <div class="cam-bar">
+          <div class="rec-indicator" id="recIndicator" hidden>
+            <i class="rec-dot"></i><span id="recTime">00:00</span>
+          </div>
           <button class="cam-btn" id="flashBtn" type="button" aria-label="闪光灯">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M13 2L4.5 13.5H11l-1 8.5 9.5-12H13l0-8z" />
@@ -136,13 +139,6 @@
           </div>
         </section>
 
-        <!-- 变焦倍数：0.5× / 1× / 2× -->
-        <div class="zoom-row" id="zoomRow">
-          <button class="zoom-pill" data-zoom="0.5" type="button">0.5×</button>
-          <button class="zoom-pill on" data-zoom="1" type="button">1×</button>
-          <button class="zoom-pill" data-zoom="2" type="button">2×</button>
-        </div>
-
         <!-- 快门行：左缩略图 · 中快门 · 右翻转 -->
         <div class="shoot">
           <button class="thumb" id="thumb" type="button" aria-label="最近照片">
@@ -162,18 +158,14 @@
             </svg>
           </button>
           <div class="actions" id="actions" hidden>
-            <button class="pill" id="retake" type="button">重拍</button>
-            <button class="pill primary" id="save" type="button">保存照片</button>
+            <button class="pill" id="retake" type="button">返回相机</button>
           </div>
         </div>
 
-        <!-- 模式条：照片黄色高亮 -->
+        <!-- 模式条：视频 / 照片 -->
         <div class="mode-strip" id="modeStrip">
-          <button class="mode" data-mode="slomo" type="button">慢动作</button>
           <button class="mode" data-mode="video" type="button">视频</button>
           <button class="mode on" data-mode="photo" type="button" aria-pressed="true">照片</button>
-          <button class="mode" data-mode="portrait" type="button">人像</button>
-          <button class="mode" data-mode="pano" type="button">全景</button>
         </div>
 
         <button class="pill" id="reopen" type="button" hidden>调色</button>
