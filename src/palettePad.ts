@@ -7,52 +7,33 @@ export interface PalettePad {
 
 export interface PalettePadElements {
   pad: HTMLElement;
-  inner: HTMLElement;
-  grid: HTMLElement;
   dot: HTMLElement;
 }
 
-const GRID = 11;
+const CENTER = { tone: 0, color: 0 };
 
+/**
+ * iPhone 摄影风格式 2D 调色盘（象限调整）：
+ * 中心空心圆为原点，十字线为两轴参考，实心白点为当前值。
+ * X 轴 = 色彩浓淡，Y 轴 = 色调（明暗/反差）；拖动即时预览，无刻度数字。
+ */
 export function createPalettePad(
   elements: PalettePadElements,
   onChange: (value: PadValue) => void,
 ): PalettePad {
-  const { pad, inner, grid, dot } = elements;
-
-  const cells: HTMLElement[] = [];
-  for (let i = 0; i < GRID * GRID; i++) {
-    const cell = document.createElement('i');
-    grid.append(cell);
-    cells.push(cell);
-  }
-
-  const value: PadValue = { tone: 0, color: 0 };
-  let rect = inner.getBoundingClientRect();
-  let highlighted: HTMLElement[] = [];
-  let highlightedRow = -1;
-  let highlightedColumn = -1;
+  const { pad, dot } = elements;
+  const value: PadValue = { ...CENTER };
+  let rect = pad.getBoundingClientRect();
+  let dragging = false;
 
   const apply = (next: PadValue, emit: boolean): void => {
     value.tone = clampUnit(next.tone);
     value.color = clampUnit(next.color);
 
-    // 用 transform 移动圆点，拖动时不触发重排
+    // 通过 CSS 变量驱动十字参考线与象限染色，白点用 transform 移动避免重排
+    pad.style.setProperty('--pad-x', String((value.color + 1) / 2));
+    pad.style.setProperty('--pad-y', String((1 - value.tone) / 2));
     dot.style.transform = `translate(${((value.color + 1) / 2) * rect.width}px, ${((1 - value.tone) / 2) * rect.height}px)`;
-
-    // 当前所在的一行一列点亮成十字，格子没变就不动 DOM
-    const column = Math.round(((value.color + 1) / 2) * (GRID - 1));
-    const row = Math.round(((1 - value.tone) / 2) * (GRID - 1));
-    if (row !== highlightedRow || column !== highlightedColumn) {
-      for (const cell of highlighted) cell.classList.remove('on');
-      highlighted = [];
-      for (let i = 0; i < GRID; i++) {
-        highlighted.push(cells[row * GRID + i], cells[i * GRID + column]);
-      }
-      for (const cell of highlighted) cell.classList.add('on');
-      highlightedRow = row;
-      highlightedColumn = column;
-    }
 
     if (emit) onChange({ tone: value.tone, color: value.color });
   };
@@ -63,11 +44,11 @@ export function createPalettePad(
     apply({ color: round2(clampUnit(x * 2 - 1)), tone: round2(clampUnit(1 - y * 2)) }, true);
   };
 
-  let dragging = false;
   pad.addEventListener('pointerdown', (event) => {
     dragging = true;
+    pad.classList.add('dragging');
     pad.setPointerCapture(event.pointerId);
-    rect = inner.getBoundingClientRect();
+    rect = pad.getBoundingClientRect();
     fromPointer(event);
   });
   pad.addEventListener('pointermove', (event) => {
@@ -75,22 +56,23 @@ export function createPalettePad(
   });
   const stop = (): void => {
     dragging = false;
+    pad.classList.remove('dragging');
   };
   pad.addEventListener('pointerup', stop);
   pad.addEventListener('pointercancel', stop);
   pad.addEventListener('lostpointercapture', stop);
-  pad.addEventListener('dblclick', () => apply({ tone: 0, color: 0 }, true));
+  pad.addEventListener('dblclick', () => apply(CENTER, true));
 
   new ResizeObserver(() => {
-    rect = inner.getBoundingClientRect();
-    apply({ tone: value.tone, color: value.color }, false);
-  }).observe(inner);
+    rect = pad.getBoundingClientRect();
+    apply(value, false);
+  }).observe(pad);
 
-  apply({ tone: 0, color: 0 }, false);
+  apply(CENTER, false);
 
   return {
     set: (next) => apply(next, false),
-    reset: () => apply({ tone: 0, color: 0 }, true),
+    reset: () => apply(CENTER, true),
   };
 }
 

@@ -3,7 +3,22 @@ import { analyzePhoto, type PhotoStats } from './ai/stats';
 import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer } from './renderer';
-import { GRADE_KEYS, NEUTRAL, STYLES, lerpGrade, type Grade, type StyleId } from './state';
+import {
+  DEFAULT_PHOTO_STYLE,
+  GRADE_KEYS,
+  GROUPS,
+  NEUTRAL,
+  PARAM_DEFS,
+  PHOTO_STYLES,
+  combineGrade,
+  lerpGrade,
+  styleToGrade,
+  toDisplay,
+  type Grade,
+  type GradeKey,
+  type PhotoStyleId,
+  type PhotoStyleState,
+} from './state';
 
 interface Sample {
   id: string;
@@ -20,6 +35,11 @@ const SAMPLES: Sample[] = [
 const MAX_IMPORT_EDGE = 2048;
 const CAMERA_ASPECT = 3 / 4;
 const EXPORT_QUALITY = 0.92;
+/** 模糊背景：极小画布放大铺满，避免 CSS 滤镜在 iOS 上掉帧 */
+const BACKDROP_WIDTH = 24;
+const BACKDROP_HEIGHT = 32;
+/** 约 11fps 的节流：模糊背景无需逐帧刷新，避免视频帧读回阻塞取景主线程 */
+const BACKDROP_INTERVAL = 90;
 const TOKEN_KEY = 'ai-passphrase';
 const QUICK_INTENTS = ['自然一点', '清透冷调', '暖调胶片', '保留夜色'];
 
@@ -59,13 +79,20 @@ const compareEl = $<HTMLButtonElement>('#compare');
 const importEl = $<HTMLButtonElement>('#import');
 const styleEl = $<HTMLButtonElement>('#style');
 const styleNameEl = $<HTMLElement>('#styleName');
-const styleDotsEl = $<HTMLElement>('#styleDots');
+const styleStripEl = $<HTMLElement>('#styleStrip');
+const styleGroupEl = $<HTMLElement>('#styleGroup');
+const intensityEl = $<HTMLInputElement>('#intensity');
 const shutterEl = $<HTMLButtonElement>('#shutter');
 const flipEl = $<HTMLButtonElement>('#flip');
 const actionsEl = $<HTMLElement>('#actions');
 const retakeEl = $<HTMLButtonElement>('#retake');
 const saveEl = $<HTMLButtonElement>('#save');
 const padRowEl = $<HTMLElement>('#padRow');
+const adjustOpenEl = $<HTMLButtonElement>('#adjustOpen');
+const adjustPanelEl = $<HTMLElement>('#adjust');
+const adjustBackEl = $<HTMLButtonElement>('#adjustBack');
+const adjustResetEl = $<HTMLButtonElement>('#adjustReset');
+const adjustListEl = $<HTMLElement>('#adjustList');
 const reopenEl = $<HTMLButtonElement>('#reopen');
 const closeEl = $<HTMLButtonElement>('#close');
 const resetEl = $<HTMLButtonElement>('#reset');
@@ -85,6 +112,12 @@ const aiApplyEl = $<HTMLButtonElement>('#aiApply');
 const flashEl = $<HTMLElement>('#flash');
 const fileEl = $<HTMLInputElement>('#file');
 
+// 画布尺寸只分配一次，绘制时复用；alpha:false 减少合成开销
+backdrop.width = BACKDROP_WIDTH;
+backdrop.height = BACKDROP_HEIGHT;
+const backdropCtx = backdrop.getContext('2d', { alpha: false });
+
+
 function createRenderer(target: HTMLCanvasElement): GradeRenderer {
   try {
     return new GradeRenderer(target);
@@ -101,22 +134,24 @@ const state: {
   mode: 'camera' | 'still';
   origin: StillOrigin;
   sampleId: string;
-  style: StyleId;
+  style: PhotoStyleState;
   grade: Grade;
   bypass: boolean;
   cameraAvailable: boolean;
   facing: Facing;
   padOpen: boolean;
+  adjustOpen: boolean;
 } = {
   mode: 'camera',
   origin: 'sample',
   sampleId: SAMPLES[0].id,
-  style: 'natural',
+  style: { ...DEFAULT_PHOTO_STYLE },
   grade: { ...NEUTRAL },
   bypass: false,
   cameraAvailable: true,
   facing: 'environment',
   padOpen: true,
+  adjustOpen: false,
 };
 
 // AI 调色：预览期间不改动 state.grade，取消就是什么都不变
@@ -182,46 +217,68 @@ function writeToken(value: string): void {
   }
 }
 
-/** 画面上实际生效的参数：有 AI 预览时是预览值，否则是用户自己调的 */
-function effectiveGrade(): Grade {
+/** 用户手动微调的 15 项参数：有 AI 预览时是预览值，否则是自己调的 */
+function manualGrade(): Grade {
   if (ai.status !== 'ready' || !ai.before || !ai.suggestion) return state.grade;
   return ai.holding ? ai.before : lerpGrade(ai.before, ai.suggestion, ai.amount);
 }
 
+/** 画面上最终生效的参数：手动微调 + iPhone 摄影风格叠加 */
+function effectiveGrade(): Grade {
+  return combineGrade(manualGrade(), styleToGrade(state.style));
+}
+
 function currentParams() {
-  const style = STYLES.find((item) => item.id === state.style) ?? STYLES[0];
-  const grade = effectiveGrade();
   return {
-    tone: grade.tone,
-    color: grade.color,
-    shadows: grade.shadows,
-    highlights: grade.highlights,
-    temperature: grade.temperature,
-    tint: style.tint,
-    tintAmount: style.tintAmount,
+    ...effectiveGrade(),
     bypass: state.bypass,
     // 前置按镜像显示和保存，跟系统相机一致；定格后的照片已经镜像过，不再重复
     mirror: state.mode === 'camera' && state.facing === 'user',
   };
 }
 
-function readoutItem(label: string, value: number): HTMLElement {
+function readoutItem(label: string, value: number, signed = true): HTMLElement {
   const item = document.createElement('span');
   const key = document.createElement('span');
   key.className = 'k';
   key.textContent = label;
   const number = document.createElement('span');
   number.className = 'v';
-  number.textContent = String(Math.round(value * 100));
+  const display = toDisplay(value);
+  number.textContent = signed && display > 0 ? `+${display}` : String(display);
   item.append(key, number);
   return item;
 }
 
 function draw(): void {
-  // 相机模式下由逐帧循环负责渲染，这里只更新读数
+  // 相机模式下由逐帧循环负责渲染，这里只更新读数与控件
   if (state.mode === 'still') renderer.render(currentParams());
-  const grade = effectiveGrade();
-  readoutEl.replaceChildren(readoutItem('色调', grade.tone), readoutItem('颜色', grade.color));
+  const manual = manualGrade();
+  syncPad();
+  syncSliders(manual);
+  syncStyleUi();
+  // 原生相机风格面板打开时，顶部显示 TONE / COLOR / PALETTE 三值
+  if (state.padOpen && !state.adjustOpen && !ai.open) {
+    readoutEl.classList.add('style-mode');
+    readoutEl.replaceChildren(
+      readoutItem('色调', state.style.tone),
+      readoutItem('色彩', state.style.color),
+      readoutItem('强度', state.style.palette, false),
+    );
+    return;
+  }
+  readoutEl.classList.remove('style-mode');
+  const active = PARAM_DEFS.filter((item) => Math.abs(manual[item.key]) >= 0.005);
+  if (active.length === 0) {
+    const neutral = document.createElement('span');
+    neutral.className = 'k';
+    neutral.textContent = '原图';
+    readoutEl.replaceChildren(neutral);
+  } else {
+    readoutEl.replaceChildren(
+      ...active.slice(0, 4).map((item) => readoutItem(item.label, manual[item.key])),
+    );
+  }
 }
 
 let drawQueued = false;
@@ -235,16 +292,12 @@ function scheduleDraw(): void {
 }
 
 function drawBackdrop(source: CanvasImageSource, mirror = false): void {
-  const context = backdrop.getContext('2d');
+  const context = backdropCtx;
   if (!context) return;
+  // 用 setTransform 覆盖而非 translate/scale 累加，避免切换前后摄时镜像变换叠加错位
+  context.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? BACKDROP_WIDTH : 0, 0);
   // 画得很小再拉伸铺满，等于一次免费的模糊；不用 CSS 滤镜，iOS 上才不卡
-  backdrop.width = 24;
-  backdrop.height = 32;
-  if (mirror) {
-    context.translate(24, 0);
-    context.scale(-1, 1);
-  }
-  context.drawImage(source, 0, 0, 24, 32);
+  context.drawImage(source, 0, 0, BACKDROP_WIDTH, BACKDROP_HEIGHT);
 }
 
 function chip(label: string, active: boolean, onClick: () => void): HTMLButtonElement {
@@ -270,16 +323,54 @@ function renderSources(): void {
   );
 }
 
-function renderStyle(): void {
-  const index = STYLES.findIndex((item) => item.id === state.style);
-  styleNameEl.textContent = STYLES[index].label;
-  styleDotsEl.replaceChildren(
-    ...STYLES.map((_, i) => {
-      const dot = document.createElement('i');
-      if (i === index) dot.className = 'on';
-      return dot;
+const GROUP_LABELS: Record<string, string> = {
+  undertone: '底色',
+  standard: '标准',
+  mood: '情境',
+};
+
+const styleThumbs = new Map<PhotoStyleId, HTMLButtonElement>();
+
+function buildStyleStrip(): void {
+  styleStripEl.replaceChildren(
+    ...PHOTO_STYLES.map((preset) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'style-thumb';
+      button.setAttribute('aria-label', preset.label);
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = preset.swatch;
+      const label = document.createElement('span');
+      label.textContent = preset.label;
+      button.append(swatch, label);
+      button.addEventListener('click', () => selectStyle(preset.id));
+      styleThumbs.set(preset.id, button);
+      return button;
     }),
   );
+}
+
+function selectStyle(id: PhotoStyleId): void {
+  const preset = PHOTO_STYLES.find((item) => item.id === id);
+  if (!preset) return;
+  state.style = { id: preset.id, tone: preset.tone, color: preset.color, palette: preset.palette };
+  draw();
+  styleThumbs.get(id)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+}
+
+/** 同步风格条高亮、当前风格名、顶部分组标签与强度滑块 */
+function syncStyleUi(): void {
+  const preset = PHOTO_STYLES.find((item) => item.id === state.style.id) ?? PHOTO_STYLES[0];
+  styleNameEl.textContent = preset.label === '标准' ? '摄影风格' : preset.label;
+  styleGroupEl.textContent = GROUP_LABELS[preset.group] ?? '标准';
+  for (const [id, button] of styleThumbs) {
+    button.setAttribute('aria-pressed', String(id === state.style.id));
+  }
+  const percent = Math.round(state.style.palette * 100);
+  if (document.activeElement !== intensityEl && intensityEl.value !== String(percent)) {
+    intensityEl.value = String(percent);
+  }
 }
 
 function renderAiChips(): void {
@@ -309,10 +400,13 @@ function updateUi(): void {
   retakeEl.classList.toggle('primary', entry);
   saveEl.classList.toggle('primary', !entry);
 
-  padRowEl.hidden = !state.padOpen || ai.open;
-  styleEl.hidden = !state.padOpen;
-  reopenEl.hidden = state.padOpen || ai.open;
-  aiOpenEl.hidden = live || ai.open || !stillStats;
+  padRowEl.hidden = !state.padOpen || ai.open || state.adjustOpen;
+  styleEl.hidden = ai.open || state.adjustOpen;
+  styleEl.setAttribute('aria-pressed', String(state.padOpen));
+  adjustOpenEl.hidden = !state.padOpen || state.adjustOpen || ai.open;
+  adjustPanelEl.hidden = !state.adjustOpen || ai.open;
+  reopenEl.hidden = true;
+  aiOpenEl.hidden = live || ai.open || state.adjustOpen || !stillStats;
   aiPanelEl.hidden = !ai.open;
 }
 
@@ -330,7 +424,13 @@ function renderAi(): void {
 
 function fitFrame(): void {
   const top = topEl.getBoundingClientRect().bottom;
-  const anchor = ai.open ? aiPanelEl : padRowEl.hidden ? dockEl : padRowEl;
+  const anchor = ai.open
+    ? aiPanelEl
+    : state.adjustOpen
+      ? adjustPanelEl
+      : padRowEl.hidden
+        ? dockEl
+        : padRowEl;
   const bottom = anchor.getBoundingClientRect().top;
   const availableHeight = Math.max(80, bottom - top - 8);
   const availableWidth = appEl.clientWidth - 24;
@@ -348,8 +448,33 @@ function layout(): void {
   draw();
 }
 
+let backdropFrameHandle: number | null = null;
+
+function stopBackdropFrames(): void {
+  if (backdropFrameHandle !== null && typeof videoEl.cancelVideoFrameCallback === 'function') {
+    videoEl.cancelVideoFrameCallback(backdropFrameHandle);
+  }
+  backdropFrameHandle = null;
+}
+
+/** 优先按视频新帧驱动背景，避免 rAF 空绘与视频帧错位；不支持的浏览器回退到 rAF 节流 */
+function startBackdropFrames(): void {
+  stopBackdropFrames();
+  if (typeof videoEl.requestVideoFrameCallback !== 'function') return;
+  const onFrame = (now: number): void => {
+    if (state.mode !== 'camera' || !stream || document.hidden) return;
+    if (now - lastBackdropAt >= BACKDROP_INTERVAL) {
+      drawBackdrop(videoEl, state.facing === 'user');
+      lastBackdropAt = now;
+    }
+    backdropFrameHandle = videoEl.requestVideoFrameCallback(onFrame);
+  };
+  backdropFrameHandle = videoEl.requestVideoFrameCallback(onFrame);
+}
+
 function stopCamera(): void {
   cancelAnimationFrame(frameId);
+  stopBackdropFrames();
   if (!stream) return;
   closeCamera(videoEl, stream);
   stream = null;
@@ -357,12 +482,14 @@ function stopCamera(): void {
 
 function startLoop(): void {
   cancelAnimationFrame(frameId);
+  startBackdropFrames();
   const tick = (now: number): void => {
     if (state.mode !== 'camera' || !stream) return;
     if (videoEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && videoEl.videoWidth > 0) {
       renderer.setSource(videoEl, videoEl.videoWidth, videoEl.videoHeight);
       renderer.render(currentParams());
-      if (now - lastBackdropAt > 1000) {
+      // 仅在无 requestVideoFrameCallback 的浏览器上由 rAF 兜底刷新背景
+      if (backdropFrameHandle === null && !document.hidden && now - lastBackdropAt >= BACKDROP_INTERVAL) {
         drawBackdrop(videoEl, state.facing === 'user');
         lastBackdropAt = now;
       }
@@ -540,19 +667,82 @@ async function savePhoto(): Promise<void> {
 const pad = createPalettePad(
   {
     pad: $<HTMLElement>('#pad'),
-    inner: $<HTMLElement>('#padInner'),
-    grid: $<HTMLElement>('#padGrid'),
     dot: $<HTMLElement>('#padDot'),
   },
   (value) => {
-    state.grade = { ...state.grade, tone: value.tone, color: value.color };
+    state.style = { ...state.style, tone: value.tone, color: value.color };
     scheduleDraw();
   },
 );
 
 function syncPad(): void {
-  const grade = effectiveGrade();
-  pad.set({ tone: grade.tone, color: grade.color });
+  pad.set({ tone: state.style.tone, color: state.style.color });
+}
+
+interface SliderRow {
+  input: HTMLInputElement;
+  label: HTMLButtonElement;
+  value: HTMLElement;
+}
+
+const sliderRows = new Map<GradeKey, SliderRow>();
+
+function buildAdjustPanel(): void {
+  for (const group of GROUPS) {
+    const heading = document.createElement('div');
+    heading.className = 'adjust-group';
+    heading.textContent = group.label;
+    adjustListEl.append(heading);
+
+    for (const def of PARAM_DEFS.filter((item) => item.group === group.id)) {
+      const row = document.createElement('div');
+      row.className = 'adjust-row';
+
+      const label = document.createElement('button');
+      label.type = 'button';
+      label.className = 'adjust-label';
+      label.textContent = def.label;
+      label.title = `${def.low} ↔ ${def.high}（点按归零）`;
+      label.addEventListener('click', () => {
+        state.grade[def.key] = 0;
+        draw();
+      });
+
+      const input = document.createElement('input');
+      input.className = 'adjust-input';
+      input.type = 'range';
+      input.min = '-100';
+      input.max = '100';
+      input.step = '1';
+      input.value = '0';
+      input.setAttribute('aria-label', def.label);
+      input.addEventListener('input', () => {
+        state.grade[def.key] = Number(input.value) / 100;
+        draw();
+      });
+
+      const value = document.createElement('span');
+      value.className = 'adjust-value';
+      value.textContent = '0';
+
+      row.append(label, input, value);
+      adjustListEl.append(row);
+      sliderRows.set(def.key, { input, label, value });
+    }
+  }
+}
+
+function syncSliders(grade: Grade = manualGrade()): void {
+  for (const [key, row] of sliderRows) {
+    const display = toDisplay(grade[key]);
+    if (document.activeElement !== row.input && row.input.value !== String(display)) {
+      row.input.value = String(display);
+    }
+    row.value.textContent = display > 0 ? `+${display}` : String(display);
+    const active = display !== 0;
+    row.label.classList.toggle('active', active);
+    row.value.classList.toggle('active', active);
+  }
 }
 
 function openAi(): void {
@@ -654,16 +844,27 @@ fileEl.addEventListener('change', async () => {
 
 importEl.addEventListener('click', () => fileEl.click());
 
-resetEl.addEventListener('click', () => {
+function resetGrade(): void {
   state.grade = { ...NEUTRAL };
-  pad.set(NEUTRAL);
   draw();
-});
+}
 
-styleEl.addEventListener('click', () => {
-  const index = STYLES.findIndex((item) => item.id === state.style);
-  state.style = STYLES[(index + 1) % STYLES.length].id;
-  renderStyle();
+function resetStyle(): void {
+  state.style = { ...DEFAULT_PHOTO_STYLE };
+  pad.reset();
+  draw();
+}
+
+// 调色盘圆形箭头还原风格（色调/色彩/强度/预设）；调整面板的还原只清 15 项微调
+resetEl.addEventListener('click', resetStyle);
+adjustResetEl.addEventListener('click', resetGrade);
+
+// 风格入口：点按展开/收起摄影风格面板
+styleEl.addEventListener('click', () => setPadOpen(!state.padOpen));
+
+// 强度滑块：控制整套摄影风格的作用程度，0% 即标准原片
+intensityEl.addEventListener('input', () => {
+  state.style = { ...state.style, palette: Number(intensityEl.value) / 100 };
   draw();
 });
 
@@ -728,12 +929,24 @@ aiTokenSaveEl.addEventListener('click', () => {
 
 function setPadOpen(open: boolean): void {
   state.padOpen = open;
+  if (!open) state.adjustOpen = false;
   updateUi();
   layout();
 }
 
 closeEl.addEventListener('click', () => setPadOpen(false));
 reopenEl.addEventListener('click', () => setPadOpen(true));
+
+adjustOpenEl.addEventListener('click', () => {
+  state.adjustOpen = true;
+  updateUi();
+  layout();
+});
+adjustBackEl.addEventListener('click', () => {
+  state.adjustOpen = false;
+  updateUi();
+  layout();
+});
 
 compareEl.addEventListener('pointerdown', (event) => {
   compareEl.setPointerCapture(event.pointerId);
@@ -750,15 +963,32 @@ compareEl.addEventListener('pointercancel', endCompare);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || state.mode !== 'camera') return;
+  // 回前台时立刻允许刷新一次背景，不沿用离开前的旧帧
+  lastBackdropAt = 0;
   const track = stream?.getVideoTracks()[0];
   if (!track || track.readyState === 'ended') void enterCamera();
 });
 
 new ResizeObserver(() => layout()).observe(appEl);
 
-renderStyle();
+/** 空闲时预热首张样张，相机不可用切到兜底画面时不必等网络加载 */
+function prefetchSample(): void {
+  const warm = (): void => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.src = SAMPLES[0].url;
+  };
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void })
+    .requestIdleCallback;
+  if (typeof idle === 'function') idle.call(window, warm);
+  else setTimeout(warm, 1000);
+}
+
+buildAdjustPanel();
+buildStyleStrip();
 renderSources();
 renderAiChips();
 renderAi();
 layout();
 void enterCamera();
+prefetchSample();

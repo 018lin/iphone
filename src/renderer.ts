@@ -1,27 +1,21 @@
 import { FRAG, VERT } from './shader';
+import { GRADE_KEYS, type Grade, type GradeKey } from './state';
 
-export interface RenderParams {
-  tone: number;
-  color: number;
-  shadows: number;
-  highlights: number;
-  temperature: number;
-  tint: readonly [number, number, number];
-  tintAmount: number;
+export interface RenderParams extends Grade {
   bypass: boolean;
   mirror: boolean;
+}
+
+function uniformName(key: GradeKey): string {
+  return `u${key[0].toUpperCase()}${key.slice(1)}`;
 }
 
 const UNIFORMS = [
   'uSource',
   'uCrop',
-  'uTone',
-  'uColor',
-  'uShadows',
-  'uHighlights',
-  'uTemperature',
-  'uTint',
-  'uTintAmount',
+  'uTexel',
+  'uFrame',
+  ...GRADE_KEYS.map(uniformName),
   'uBypass',
   'uMirror',
 ];
@@ -70,8 +64,8 @@ export class GradeRenderer {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    this.sourceWidth = width;
-    this.sourceHeight = height;
+    this.sourceWidth = Math.max(1, width);
+    this.sourceHeight = Math.max(1, height);
   }
 
   resize(): void {
@@ -110,6 +104,8 @@ export class GradeRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.uniform1i(this.uniform('uSource'), 0);
+    gl.uniform2f(this.uniform('uTexel'), 1 / this.sourceWidth, 1 / this.sourceHeight);
+    gl.uniform2f(this.uniform('uFrame'), width, height);
 
     // 画面按「填满」裁切：宽于取景框就裁两侧，高于就裁上下
     const sourceAspect = this.sourceWidth / this.sourceHeight;
@@ -120,13 +116,9 @@ export class GradeRenderer {
       gl.uniform2f(this.uniform('uCrop'), 1, sourceAspect / targetAspect);
     }
 
-    gl.uniform1f(this.uniform('uTone'), params.tone);
-    gl.uniform1f(this.uniform('uColor'), params.color);
-    gl.uniform1f(this.uniform('uShadows'), params.shadows);
-    gl.uniform1f(this.uniform('uHighlights'), params.highlights);
-    gl.uniform1f(this.uniform('uTemperature'), params.temperature);
-    gl.uniform3f(this.uniform('uTint'), params.tint[0], params.tint[1], params.tint[2]);
-    gl.uniform1f(this.uniform('uTintAmount'), params.tintAmount);
+    for (const key of GRADE_KEYS) {
+      gl.uniform1f(this.uniform(uniformName(key)), params[key]);
+    }
     gl.uniform1f(this.uniform('uBypass'), params.bypass ? 1 : 0);
     gl.uniform1f(this.uniform('uMirror'), params.mirror ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -3,7 +3,23 @@ import { timingSafeEqual } from 'node:crypto';
 const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
 const DEFAULT_MODEL = 'deepseek-flash';
 
-const GRADE_KEYS = ['tone', 'color', 'shadows', 'highlights', 'temperature'];
+const GRADE_KEYS = [
+  'exposure',
+  'brilliance',
+  'highlights',
+  'shadows',
+  'contrast',
+  'brightness',
+  'blackPoint',
+  'saturation',
+  'vibrance',
+  'temperature',
+  'tint',
+  'sharpness',
+  'clarity',
+  'noiseReduction',
+  'vignette',
+];
 const STAT_KEYS = [
   'meanLuma',
   'shadowShare',
@@ -22,23 +38,36 @@ const MAX_INTENT = 40;
 const MAX_NOTE = 30;
 const TIMEOUT_MS = 15_000;
 
-const SYSTEM_PROMPT = `你是照片调色助手。用户会给你一张照片的统计数字、当前调色参数和一句需求。
+const SYSTEM_PROMPT = `你是 iPhone 原生调色助手。用户会给你一张照片的统计数字、当前调色参数和一句需求。
 
-你只能调整这五个参数：
-- tone 色调：-1 深沉，1 柔亮
-- color 颜色：-1 淡，1 浓
-- shadows 暗部：-1 压深，1 提亮
+以下 15 项与 iPhone「照片」App 的「调整」一一对应，取值 -1 到 1，等于界面上的 -100 到 +100：
+光线：
+- exposure 曝光：-1 更暗，1 更亮（整体明暗）
+- brilliance 鲜明度：-1 柔和，1 通透（提暗部、收高光、增对比，不额外加饱和度）
 - highlights 高光：-1 压低，1 提亮
-- temperature 色温：-1 偏冷，1 偏暖
+- shadows 阴影：-1 压深，1 提亮
+- contrast 对比度：-1 降低，1 增强
+- brightness 亮度：-1 更暗，1 更亮（中间调）
+- blackPoint 黑点：-1 褪色抬黑，1 深沉压黑
+颜色：
+- saturation 饱和度：-1 淡（去色），1 浓
+- vibrance 自然饱和度：-1 淡，1 浓（智能提色、保护肤色）
+- temperature 色温：-1 冷（蓝），1 暖（黄）
+- tint 色调：-1 绿，1 洋红
+细节：
+- sharpness 锐度：-1 柔化，1 锐化
+- clarity 清晰度：-1 柔化，1 清晰（局部对比）
+- noiseReduction 噪点消除：-1 保留颗粒，1 消除噪点
+- vignette 晕影：-1 提亮四周，1 压暗四周
 
 规则：
 1. 只输出一个 JSON 对象，不要输出任何其他文字。
-2. 给出的是相对当前参数的调整量，每项范围 -0.6 到 0.6，不要覆盖用户已经调好的部分。
+2. 给出的是相对当前参数的调整量 delta，每项范围 -0.6 到 0.6，必须包含全部 15 个键，不要覆盖用户已经调好的部分；不需要动的参数给 0。
 3. 只根据统计数字判断整体，不做局部调整，不识别画面内容，不描述你看不到的东西。
 4. note 用一句不超过 30 字的中文，说明你实际做了什么。
 
 输出格式：
-{"delta":{"tone":0,"color":0,"shadows":0,"highlights":0,"temperature":0},"note":""}`;
+{"delta":{"exposure":0,"brilliance":0,"highlights":0,"shadows":0,"contrast":0,"brightness":0,"blackPoint":0,"saturation":0,"vibrance":0,"temperature":0,"tint":0,"sharpness":0,"clarity":0,"noiseReduction":0,"vignette":0},"note":""}`;
 
 // 按来源 IP 记录调用时间。函数实例是无状态的，这里只做粗略限流，
 // 真正的门槛是口令；口令不对的请求在到达这里之前就被拒绝了。
