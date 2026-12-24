@@ -65,6 +65,8 @@ function $<T extends HTMLElement>(selector: string): T {
 }
 
 const appEl = $<HTMLElement>('#app');
+const topEl = $<HTMLElement>('#top');
+const dockEl = $<HTMLElement>('#dock');
 const frameEl = $<HTMLElement>('#frame');
 const canvas = $<HTMLCanvasElement>('#view');
 const backdrop = $<HTMLCanvasElement>('#backdrop');
@@ -477,15 +479,27 @@ function renderAi(): void {
   updateUi();
 }
 
-/** 画幅裁切窗口（相对取景框的 CSS 像素）；4:3 为原生比例铺满取景框，返回 null */
+/**
+ * 画幅裁切窗口（相对取景框的 CSS 像素）；4:3 为原生比例铺满取景框，返回 null。
+ * 与 iPhone 一致：裁切框在「顶部工具栏下缘 ~ 底部控制区上缘」的可用取景区域内上下居中，
+ * 宽度撑满取景宽度，而非相对整个屏幕居中，避免上方留白过大、下方贴住快门。
+ */
 function ratioRect(): { left: number; top: number; width: number; height: number } | null {
   if (state.ratio === '4:3' || state.mode !== 'camera') return null;
   const target = RATIO_VALUES[state.ratio];
-  const vw = frameEl.clientWidth;
-  const vh = frameEl.clientHeight;
-  const width = vw / vh > target ? vh * target : vw;
-  const height = width / target;
-  return { left: (vw - width) / 2, top: (vh - height) / 2, width, height };
+  const frame = frameEl.getBoundingClientRect();
+  const top = Math.max(0, topEl.getBoundingClientRect().bottom - frame.top) + 8;
+  const bottom = Math.min(frame.height, dockEl.getBoundingClientRect().top - frame.top) - 8;
+  const availH = Math.max(1, bottom - top);
+  const centerY = (top + bottom) / 2;
+
+  let width = frame.width;
+  let height = width / target;
+  if (height > availH) {
+    height = availH;
+    width = height * target;
+  }
+  return { left: (frame.width - width) / 2, top: centerY - height / 2, width, height };
 }
 
 function syncRatio(): void {
@@ -641,15 +655,21 @@ function grabFrame(): HTMLCanvasElement | null {
   if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return null;
   const sourceWidth = videoEl.videoWidth;
   const sourceHeight = videoEl.videoHeight;
-  // 与预览同一套裁切，再套用画幅比例窗口：拍下来的就是白框里看到的
+  // 与预览同一套裁切：先把取景框填满画面，再按画幅窗口在可用取景区域内的位置精确映射
   const crop = coverCrop(sourceWidth, sourceHeight, canvas.width, canvas.height);
+  const visW = sourceWidth * crop.x;
+  const visH = sourceHeight * crop.y;
+  const visX = (sourceWidth - visW) / 2;
+  const visY = (sourceHeight - visH) / 2;
   const rect = ratioRect();
+  const fx = rect ? rect.left / frameEl.clientWidth : 0;
+  const fy = rect ? rect.top / frameEl.clientHeight : 0;
   const fw = rect ? rect.width / frameEl.clientWidth : 1;
   const fh = rect ? rect.height / frameEl.clientHeight : 1;
-  const width = sourceWidth * crop.x * fw;
-  const height = sourceHeight * crop.y * fh;
-  const x = (sourceWidth - width) / 2;
-  const y = (sourceHeight - height) / 2;
+  const x = visX + fx * visW;
+  const y = visY + fy * visH;
+  const width = fw * visW;
+  const height = fh * visH;
 
   const photo = document.createElement('canvas');
   photo.width = Math.max(1, Math.round(width));
