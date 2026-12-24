@@ -1,0 +1,87 @@
+import { clampUnit, type Grade } from './state';
+
+export interface PalettePad {
+  set(value: Grade): void;
+  reset(): void;
+}
+
+export interface PalettePadElements {
+  pad: HTMLElement;
+  inner: HTMLElement;
+  grid: HTMLElement;
+  dot: HTMLElement;
+}
+
+const GRID = 11;
+
+export function createPalettePad(
+  elements: PalettePadElements,
+  onChange: (value: Grade) => void,
+): PalettePad {
+  const { pad, inner, grid, dot } = elements;
+
+  const cells: HTMLElement[] = [];
+  for (let i = 0; i < GRID * GRID; i++) {
+    const cell = document.createElement('i');
+    grid.append(cell);
+    cells.push(cell);
+  }
+
+  const value: Grade = { tone: 0, color: 0 };
+  let highlighted: HTMLElement[] = [];
+
+  const apply = (next: Grade, emit: boolean): void => {
+    value.tone = clampUnit(next.tone);
+    value.color = clampUnit(next.color);
+    dot.style.left = `${(value.color + 1) * 50}%`;
+    dot.style.top = `${(1 - value.tone) * 50}%`;
+
+    // 当前所在的一行一列点亮成十字，方便看出拖到了哪里
+    const column = Math.round(((value.color + 1) / 2) * (GRID - 1));
+    const row = Math.round(((1 - value.tone) / 2) * (GRID - 1));
+    const nextHighlighted: HTMLElement[] = [];
+    for (let i = 0; i < GRID; i++) {
+      nextHighlighted.push(cells[row * GRID + i], cells[i * GRID + column]);
+    }
+    for (const cell of highlighted) cell.classList.remove('on');
+    for (const cell of nextHighlighted) cell.classList.add('on');
+    highlighted = nextHighlighted;
+
+    if (emit) onChange({ tone: value.tone, color: value.color });
+  };
+
+  const fromPointer = (event: PointerEvent): void => {
+    const rect = inner.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width;
+    const y = (event.clientY - rect.top) / rect.height;
+    apply({ color: round2(clampUnit(x * 2 - 1)), tone: round2(clampUnit(1 - y * 2)) }, true);
+  };
+
+  let dragging = false;
+  pad.addEventListener('pointerdown', (event) => {
+    dragging = true;
+    pad.setPointerCapture(event.pointerId);
+    fromPointer(event);
+  });
+  pad.addEventListener('pointermove', (event) => {
+    if (dragging) fromPointer(event);
+  });
+  const stop = (): void => {
+    dragging = false;
+  };
+  pad.addEventListener('pointerup', stop);
+  pad.addEventListener('pointercancel', stop);
+  pad.addEventListener('lostpointercapture', stop);
+  pad.addEventListener('dblclick', () => apply({ tone: 0, color: 0 }, true));
+
+  apply({ tone: 0, color: 0 }, false);
+
+  return {
+    set: (next) => apply(next, false),
+    reset: () => apply({ tone: 0, color: 0 }, true),
+  };
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}

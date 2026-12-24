@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#000000" />
+    <title>调色相机</title>
+  </head>
+  <body>
+    <canvas id="backdrop"></canvas>
+    <video id="camera" playsinline muted autoplay></video>
+
+    <main id="app">
+      <div class="frame" id="frame">
+        <canvas id="view"></canvas>
+      </div>
+
+      <header class="top" id="top">
+        <div class="sources" id="sources" hidden></div>
+        <div class="bar">
+          <button class="pill side" id="import" type="button">导入照片</button>
+          <output class="readout" id="readout"></output>
+          <button class="pill side" id="compare" type="button">原图</button>
+        </div>
+        <p class="status" id="status"></p>
+      </header>
+
+      <footer class="dock" id="dock">
+        <button class="style" id="style" type="button">
+          <span id="styleName"></span>
+          <span class="style-dots" id="styleDots"></span>
+        </button>
+        <div class="shoot">
+          <button class="shutter" id="shutter" type="button" aria-label="拍照"></button>
+          <div class="actions" id="actions" hidden>
+            <button class="pill" id="retake" type="button">重拍</button>
+            <button class="pill primary" id="save" type="button">保存照片</button>
+          </div>
+        </div>
+        <div class="pad-row" id="padRow">
+          <button class="round" id="close" type="button" aria-label="收起调色盘">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          <div class="pad" id="pad">
+            <div class="pad-inner" id="padInner">
+              <div class="pad-grid" id="padGrid"></div>
+              <div class="pad-dot" id="padDot"></div>
+            </div>
+          </div>
+          <button class="round" id="reset" type="button" aria-label="重置调色">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12a7 7 0 1 0 2.2-5.1" />
+              <path d="M4.5 4.5v4h4" />
+            </svg>
+          </button>
+        </div>
+        <button class="pill" id="reopen" type="button" hidden>调色</button>
+      </footer>
+    </main>
+
+    <div class="flash" id="flash"></div>
+    <input id="file" type="file" accept="image/*" hidden />
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
