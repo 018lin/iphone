@@ -1,10 +1,9 @@
 import './style.css';
-import { QUICK_INTENTS, suggest } from './ai/advisor';
 import { analyzePhoto, type PhotoStats } from './ai/stats';
 import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer } from './renderer';
-import { NEUTRAL, STYLES, lerpGrade, type Grade, type StyleId } from './state';
+import { GRADE_KEYS, NEUTRAL, STYLES, lerpGrade, type Grade, type StyleId } from './state';
 
 interface Sample {
   id: string;
@@ -21,6 +20,16 @@ const SAMPLES: Sample[] = [
 const MAX_IMPORT_EDGE = 2048;
 const CAMERA_ASPECT = 3 / 4;
 const EXPORT_QUALITY = 0.92;
+const TOKEN_KEY = 'ai-passphrase';
+const QUICK_INTENTS = ['自然一点', '清透冷调', '暖调胶片', '保留夜色'];
+
+/** /api/grade 的返回结构 */
+interface Suggestion {
+  grade: Grade;
+  note: string;
+}
+
+type AskResult = { ok: true; suggestion: Suggestion } | { ok: false; reason: 'token' | 'failed' };
 
 type StillOrigin = 'capture' | 'import' | 'sample';
 
@@ -62,6 +71,9 @@ const closeEl = $<HTMLButtonElement>('#close');
 const resetEl = $<HTMLButtonElement>('#reset');
 const aiOpenEl = $<HTMLButtonElement>('#aiOpen');
 const aiPanelEl = $<HTMLElement>('#ai');
+const aiAuthEl = $<HTMLElement>('#aiAuth');
+const aiTokenEl = $<HTMLInputElement>('#aiToken');
+const aiTokenSaveEl = $<HTMLButtonElement>('#aiTokenSave');
 const aiChipsEl = $<HTMLElement>('#aiChips');
 const aiFormEl = $<HTMLFormElement>('#aiForm');
 const aiInputEl = $<HTMLInputElement>('#aiInput');
@@ -116,6 +128,8 @@ const ai: {
   note: string;
   amount: number;
   holding: boolean;
+  needsToken: boolean;
+  lastIntent: string;
 } = {
   open: false,
   status: 'idle',
@@ -124,7 +138,12 @@ const ai: {
   note: '',
   amount: 1,
   holding: false,
+  needsToken: false,
+  lastIntent: '',
 };
+
+// 每次请求和每次重置都换一个编号，过期结果回来时靠它丢弃
+let aiRequest = 0;
 
 let stream: MediaStream | null = null;
 let still: Still | null = null;
@@ -135,6 +154,7 @@ let frameId = 0;
 let lastBackdropAt = 0;
 
 function resetAi(): void {
+  aiRequest++;
   ai.open = false;
   ai.status = 'idle';
   ai.before = null;
@@ -142,6 +162,24 @@ function resetAi(): void {
   ai.note = '';
   ai.amount = 1;
   ai.holding = false;
+  ai.needsToken = false;
+  ai.lastIntent = '';
+}
+
+function readToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeToken(value: string): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, value);
+  } catch {
+    // 存不了就每次重填，不影响使用
+  }
 }
 
 /** 画面上实际生效的参数：有 AI 预览时是预览值，否则是用户自己调的 */
@@ -246,13 +284,13 @@ function renderStyle(): void {
 
 function renderAiChips(): void {
   aiChipsEl.replaceChildren(
-    ...QUICK_INTENTS.map((intent) => {
+    ...QUICK_INTENTS.map((label) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'chip';
-      button.textContent = intent.label;
+      button.textContent = label;
       button.addEventListener('click', () => {
-        void requestSuggestion(intent.id);
+        void requestSuggestion(label);
       });
       return button;
     }),
@@ -281,6 +319,7 @@ function updateUi(): void {
 function renderAi(): void {
   const ready = ai.status === 'ready';
   aiNoteEl.textContent = ai.note;
+  aiAuthEl.hidden = !ai.needsToken;
   aiBeforeEl.hidden = !ready;
   aiLighterEl.hidden = !ready;
   aiApplyEl.hidden = !ready;
@@ -520,7 +559,8 @@ function openAi(): void {
   if (!still || !stillStats) return;
   resetAi();
   ai.open = true;
-  ai.note = '选一个方向，或用一句话描述想要的效果（本地版按关键词理解）';
+  ai.needsToken = readToken() === '';
+  ai.note = '选一个方向，或用一句话描述想要的效果';
   aiInputEl.value = '';
   renderAi();
   layout();
@@ -533,30 +573,66 @@ function closeAi(): void {
   layout();
 }
 
+function isSuggestion(value: unknown): value is Suggestion {
+  if (typeof value !== 'object' || value === null) return false;
+  const { grade, note } = value as { grade?: unknown; note?: unknown };
+  if (typeof note !== 'string' || note === '') return false;
+  if (typeof grade !== 'object' || grade === null) return false;
+  return GRADE_KEYS.every((key) => {
+    const item = (grade as Record<string, unknown>)[key];
+    return typeof item === 'number' && Number.isFinite(item) && item >= -1 && item <= 1;
+  });
+}
+
+/** 只发统计数字、当前参数和那句话，不发照片 */
+async function askModel(intent: string): Promise<AskResult> {
+  if (!stillStats) return { ok: false, reason: 'failed' };
+  try {
+    const response = await fetch('/api/grade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stats: stillStats,
+        grade: state.grade,
+        intent,
+        token: readToken(),
+      }),
+    });
+    if (response.status === 401) return { ok: false, reason: 'token' };
+    if (!response.ok) return { ok: false, reason: 'failed' };
+    const data: unknown = await response.json();
+    return isSuggestion(data) ? { ok: true, suggestion: data } : { ok: false, reason: 'failed' };
+  } catch {
+    return { ok: false, reason: 'failed' };
+  }
+}
+
 async function requestSuggestion(intent: string): Promise<void> {
   if (!still || !stillStats || ai.status === 'loading') return;
   const version = sourceVersion;
+  const requestId = ++aiRequest;
   ai.status = 'loading';
   ai.before = { ...state.grade };
   ai.suggestion = null;
   ai.amount = 1;
   ai.holding = false;
+  ai.lastIntent = intent;
   ai.note = '正在生成建议…';
   renderAi();
   draw();
 
-  // 本地版直接算；接入模型后这里换成网络请求，返回同样的结构
-  const result = await Promise.resolve(suggest(stillStats, state.grade, intent));
-  // 等待期间换了图，旧结果不能盖到新画面上
-  if (version !== sourceVersion) return;
+  const outcome = await askModel(intent);
+  // 等待期间换了图、关了面板或又发了一次请求，旧结果都不能盖到新画面上
+  if (requestId !== aiRequest || version !== sourceVersion) return;
 
-  if (!result) {
+  if (!outcome.ok) {
     ai.status = 'error';
-    ai.note = '本地版没看懂，试试这些词：亮一点、暗一点、暖一点、冷一点、淡一点、浓一点、天空别发白';
+    ai.needsToken = outcome.reason === 'token';
+    ai.note = outcome.reason === 'token' ? '口令不对，填好后再试' : '这次没生成建议，照片未改动';
   } else {
     ai.status = 'ready';
-    ai.suggestion = result.grade;
-    ai.note = result.note;
+    ai.suggestion = outcome.suggestion.grade;
+    ai.note = outcome.suggestion.note;
   }
   renderAi();
   syncPad();
@@ -638,6 +714,16 @@ aiFormEl.addEventListener('submit', (event) => {
   event.preventDefault();
   const text = aiInputEl.value.trim();
   if (text) void requestSuggestion(text);
+});
+
+aiTokenSaveEl.addEventListener('click', () => {
+  const value = aiTokenEl.value.trim();
+  if (!value) return;
+  writeToken(value);
+  ai.needsToken = false;
+  aiTokenEl.value = '';
+  renderAi();
+  if (ai.lastIntent) void requestSuggestion(ai.lastIntent);
 });
 
 function setPadOpen(open: boolean): void {

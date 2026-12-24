@@ -31,6 +31,8 @@ export const STYLES: StyleDef[] = [
   { id: 'cool', label: '冷调', tint: [-0.9, 0.05, 1], tintAmount: 0.05 },
 ];
 
+export const GRADE_KEYS = ['tone', 'color', 'shadows', 'highlights', 'temperature'] as const;
+
 export const NEUTRAL: Grade = {
   tone: 0,
   color: 0,

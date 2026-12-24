@@ -385,6 +385,11 @@ body {
   gap: 8px;
 }
 
+.ai-auth {
+  display: flex;
+  gap: 8px;
+}
+
 .ai-input {
   flex: 1;
   min-width: 0;
