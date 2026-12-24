@@ -1,6 +1,7 @@
 import './style.css';
 import { analyzePhoto, type PhotoStats } from './ai/stats';
 import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
+import { deleteMedia, listMedia, makeThumb, saveMedia, type MediaItem } from './gallery';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer, coverCrop } from './renderer';
 import {
@@ -120,6 +121,17 @@ const aiCancelEl = $<HTMLButtonElement>('#aiCancel');
 const aiApplyEl = $<HTMLButtonElement>('#aiApply');
 const flashEl = $<HTMLElement>('#flash');
 const fileEl = $<HTMLInputElement>('#file');
+
+// 本地相册
+const galleryEl = $<HTMLElement>('#gallery');
+const galleryGridEl = $<HTMLElement>('#galleryGrid');
+const galleryCountEl = $<HTMLElement>('#galleryCount');
+const galleryEmptyEl = $<HTMLElement>('#galleryEmpty');
+const galleryBarEl = $<HTMLElement>('#galleryBar');
+const gallerySelectEl = $<HTMLButtonElement>('#gallerySelect');
+const viewerEl = $<HTMLElement>('#viewer');
+const viewerStageEl = $<HTMLElement>('#viewerStage');
+const viewerNameEl = $<HTMLElement>('#viewerName');
 
 // 画布尺寸只分配一次，绘制时复用；alpha:false 减少合成开销
 backdrop.width = BACKDROP_WIDTH;
@@ -718,16 +730,27 @@ function capture(): void {
     flashEl.classList.add('on');
   }
 
-  setThumb(photo.toDataURL('image/jpeg', 0.5));
-  // 拍照即自动保存，不进入定格预览，也不显示重拍/保存按钮
+  // 拍照即存入本地相册，不进入定格预览
   const params = { ...currentParams(), mirror: false };
   exporter ??= new GradeRenderer(document.createElement('canvas'));
   exporter.setSize(photo.width, photo.height);
   exporter.setSource(photo, photo.width, photo.height);
   exporter.render({ ...params, bypass: false });
   void exporter.toBlob('image/jpeg', EXPORT_QUALITY).then((blob) => {
-    void shareOrDownload(blob, `photo-${fileStamp()}.jpg`);
+    void storeCapture(blob, 'photo', `photo-${fileStamp()}.jpg`);
   });
+}
+
+async function storeCapture(blob: Blob, kind: 'photo' | 'video', name: string): Promise<void> {
+  const thumb = await makeThumb(blob, kind);
+  if (thumb) setThumb(thumb);
+  try {
+    await saveMedia({ kind, name, blob, thumb, createdAt: Date.now() });
+    if (galleryOpen) await renderGallery();
+  } catch {
+    statusEl.textContent = '本地存储失败，请检查浏览器存储权限';
+    void shareOrDownload(blob, name);
+  }
 }
 
 function setThumb(url: string): void {
@@ -867,8 +890,10 @@ function toggleRecording(): void {
     shutterEl.classList.remove('recording');
     if (blob.size > 0) {
       const frame = grabFrame();
-      if (frame) setThumb(frame.toDataURL('image/jpeg', 0.5));
-      void shareOrDownload(blob, `video-${fileStamp()}.${ext}`);
+      const fallback = frame ? frame.toDataURL('image/jpeg', 0.5) : '';
+      // 视频先存本地相册；缩略图可能异步生成，先占位再更新
+      if (fallback) setThumb(fallback);
+      void storeCapture(blob, 'video', `video-${fileStamp()}.${ext}`);
     }
   };
 
@@ -1237,8 +1262,8 @@ ctlAspectEl.addEventListener('click', () => {
   layout();
 });
 
-// 左下缩略图：对应 iPhone 的相册入口，点击导入照片
-thumbEl.addEventListener('click', () => fileEl.click());
+// 左下缩略图：打开本地相册
+thumbEl.addEventListener('click', () => void openGallery());
 
 // 模式条：视频 / 照片（不重启相机，仅切换快门行为）
 for (const button of modeStripEl.querySelectorAll<HTMLButtonElement>('.mode')) {
@@ -1306,6 +1331,155 @@ function prefetchSample(): void {
   else setTimeout(warm, 1000);
 }
 
+/* ── 本地相册逻辑 ── */
+let galleryOpen = false;
+let selectMode = false;
+let items: MediaItem[] = [];
+const selected = new Set<number>();
+let viewerItem: MediaItem | null = null;
+
+async function renderGallery(): Promise<void> {
+  items = await listMedia();
+  galleryCountEl.textContent = String(items.length);
+  galleryEmptyEl.hidden = items.length > 0;
+  galleryGridEl.replaceChildren(
+    ...items.map((item) => {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'gallery-cell' + (selected.has(item.id) ? ' selected' : '');
+      const image = document.createElement('img');
+      image.src = item.thumb;
+      image.alt = item.name;
+      image.loading = 'lazy';
+      cell.append(image);
+      if (item.kind === 'video') {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = '视频';
+        cell.append(badge);
+      }
+      if (selectMode) {
+        const check = document.createElement('span');
+        check.className = 'check';
+        check.textContent = selected.has(item.id) ? '✓' : '';
+        cell.append(check);
+      }
+      cell.addEventListener('click', () => {
+        if (selectMode) {
+          if (selected.has(item.id)) selected.delete(item.id);
+          else selected.add(item.id);
+          void renderGallery();
+        } else {
+          void openViewer(item);
+        }
+      });
+      return cell;
+    }),
+  );
+  galleryBarEl.hidden = !selectMode;
+  gallerySelectEl.textContent = selectMode ? '完成' : '选择';
+}
+
+async function openGallery(): Promise<void> {
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+  state.controlsOpen = false;
+  galleryOpen = true;
+  selectMode = false;
+  selected.clear();
+  galleryEl.hidden = false;
+  viewerEl.hidden = true;
+  await renderGallery();
+}
+
+function closeGallery(): void {
+  galleryOpen = false;
+  selectMode = false;
+  selected.clear();
+  galleryEl.hidden = true;
+  viewerEl.hidden = true;
+  viewerItem = null;
+  viewerStageEl.replaceChildren();
+  updateUi();
+}
+
+function downloadItem(item: MediaItem): void {
+  const url = URL.createObjectURL(item.blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = item.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function openViewer(item: MediaItem): Promise<void> {
+  viewerItem = item;
+  viewerNameEl.textContent = item.name;
+  viewerStageEl.replaceChildren();
+  const url = URL.createObjectURL(item.blob);
+  if (item.kind === 'photo') {
+    const image = document.createElement('img');
+    image.src = url;
+    image.alt = item.name;
+    viewerStageEl.append(image);
+  } else {
+    const video = document.createElement('video');
+    video.src = url;
+    video.controls = true;
+    video.playsInline = true;
+    viewerStageEl.append(video);
+  }
+  viewerEl.hidden = false;
+}
+
+function closeViewer(): void {
+  if (viewerItem?.kind === 'video') {
+    viewerStageEl.querySelector('video')?.pause();
+  }
+  viewerEl.hidden = true;
+  viewerItem = null;
+  viewerStageEl.replaceChildren();
+}
+
+$<HTMLButtonElement>('#galleryClose').addEventListener('click', closeGallery);
+$<HTMLButtonElement>('#gallerySelect').addEventListener('click', () => {
+  selectMode = !selectMode;
+  selected.clear();
+  void renderGallery();
+});
+$<HTMLButtonElement>('#galleryAll').addEventListener('click', () => {
+  if (selected.size === items.length) selected.clear();
+  else for (const item of items) selected.add(item.id);
+  void renderGallery();
+});
+$<HTMLButtonElement>('#galleryDownload').addEventListener('click', () => {
+  for (const item of items) if (selected.has(item.id)) downloadItem(item);
+});
+$<HTMLButtonElement>('#galleryDelete').addEventListener('click', () => {
+  if (selected.size === 0) return;
+  if (!window.confirm(`删除选中的 ${selected.size} 项？`)) return;
+  const ids = [...selected];
+  void deleteMedia(ids).then(() => {
+    selected.clear();
+    return renderGallery();
+  });
+});
+$<HTMLButtonElement>('#viewerClose').addEventListener('click', closeViewer);
+$<HTMLButtonElement>('#viewerDownload').addEventListener('click', () => {
+  if (viewerItem) downloadItem(viewerItem);
+});
+$<HTMLButtonElement>('#viewerDelete').addEventListener('click', () => {
+  if (!viewerItem) return;
+  if (!window.confirm(`删除「${viewerItem.name}」？`)) return;
+  const id = viewerItem.id;
+  closeViewer();
+  void deleteMedia([id]).then(() => renderGallery());
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!viewerEl.hidden) closeViewer();
+  else if (galleryOpen) closeGallery();
+});
+
 buildAdjustPanel();
 buildStyleStrip();
 renderSources();
@@ -1314,3 +1488,6 @@ renderAi();
 layout();
 void enterCamera();
 prefetchSample();
+void listMedia().then((saved) => {
+  if (saved.length > 0 && saved[0].thumb) setThumb(saved[0].thumb);
+});
