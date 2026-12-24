@@ -4,7 +4,7 @@
   --muted: rgba(235, 235, 245, 0.62);
   --glass: rgba(28, 28, 30, 0.74);
   --line: rgba(255, 255, 255, 0.14);
-  /* iPhone 摄影风格：深色液态玻璃 + 白色高亮 + 暖黄强调 */
+  /* iPhone 相机：深色液态玻璃 + 白色高亮 + 黄色激活 */
   --liquid: rgba(28, 28, 32, 0.56);
   --liquid-edge: rgba(255, 255, 255, 0.18);
   --accent: #ffd60a;
@@ -43,7 +43,7 @@ body {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  /* 独立合成层，放大 24×32 画布时不必重绘整个页面；contain 隔离布局与绘制范围 */
+  opacity: 0;
   transform: translateZ(0);
   will-change: transform;
   contain: paint;
@@ -64,14 +64,16 @@ body {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.58);
+  background: #000;
 }
 
+/* 全屏取景框，覆盖取景画面 */
 .frame {
   position: absolute;
+  inset: 0;
   overflow: hidden;
-  border-radius: 6px;
   background: #000;
+  touch-action: none;
 }
 
 .frame::after {
@@ -79,16 +81,69 @@ body {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.16) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px);
   background-size: 33.333% 100%, 100% 33.333%;
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.frame.show-grid::after {
+  opacity: 1;
+}
+
+/* 顶部与底部渐隐遮罩，保证图标在亮画面上可读 */
+.frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), transparent 18%, transparent 72%, rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+  z-index: 1;
 }
 
 #view {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* 点按对焦/曝光框 */
+.focus-box {
+  position: absolute;
+  width: 74px;
+  height: 74px;
+  margin: -37px 0 0 -37px;
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+  z-index: 2;
+  pointer-events: none;
+  animation: focus-pop 260ms ease-out;
+}
+
+.focus-box svg {
+  position: absolute;
+  right: -11px;
+  bottom: -11px;
+  width: 22px;
+  height: 22px;
+  background: var(--accent);
+  color: #000;
+  border-radius: 50%;
+  padding: 3px;
+}
+
+@keyframes focus-pop {
+  from {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .top {
@@ -98,8 +153,9 @@ body {
   top: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: max(10px, env(safe-area-inset-top)) 12px 0;
+  gap: 6px;
+  padding: max(10px, env(safe-area-inset-top)) 14px 0;
+  z-index: 5;
 }
 
 .sources {
@@ -119,6 +175,8 @@ body {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .chip[aria-pressed='true'] {
@@ -128,26 +186,60 @@ body {
   font-weight: 600;
 }
 
-.bar {
-  position: relative;
+.cam-bar {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  min-height: 38px;
+  gap: 8px;
 }
 
-.bar .side {
+.cam-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cam-btn {
+  position: relative;
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--liquid-edge);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--text);
+  cursor: pointer;
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.cam-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.cam-btn[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: rgba(255, 214, 10, 0.45);
+}
+
+.cam-btn.active {
+  color: var(--accent);
+}
+
+.cam-badge {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-#import {
-  left: 0;
-}
-
-#compare {
-  right: 0;
-  touch-action: none;
+  right: 2px;
+  bottom: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .readout {
@@ -156,39 +248,28 @@ body {
   align-items: baseline;
   justify-content: center;
   gap: 4px 12px;
-  max-width: min(90vw, 360px);
-  padding: 7px 16px;
+  max-width: min(60vw, 300px);
+  padding: 6px 14px;
   border-radius: 999px;
-  background: var(--glass);
-  font-size: 12px;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .readout .k {
   margin-right: 5px;
   color: var(--muted);
+  letter-spacing: 0.06em;
 }
 
-.readout .v {
+.readout.style-mode .v {
+  color: var(--accent);
   font-weight: 600;
 }
 
-.pill {
-  appearance: none;
-  padding: 7px 14px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--glass);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.pill.primary {
-  border-color: #fff;
-  background: #fff;
-  color: #000;
+.readout .v {
   font-weight: 600;
 }
 
@@ -198,6 +279,7 @@ body {
   font-size: 12px;
   text-align: center;
   color: #ff9f8a;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
 .dock {
@@ -209,71 +291,89 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 0 12px max(12px, env(safe-area-inset-bottom));
+  padding: 0 12px max(10px, env(safe-area-inset-bottom));
+  z-index: 5;
 }
 
-.style-row {
+/* ── 变焦倍数 ── */
+.zoom-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: 7px;
 }
 
-.style {
+.zoom-pill {
   appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 14px;
-  border: 1px solid var(--line);
+  min-width: 42px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--liquid-edge);
   border-radius: 999px;
-  background: var(--glass);
+  background: rgba(0, 0, 0, 0.36);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 
-.style svg {
-  width: 18px;
-  height: 18px;
+.zoom-pill.on {
   color: var(--accent);
+  border-color: rgba(255, 214, 10, 0.5);
+  background: rgba(255, 214, 10, 0.12);
 }
 
-/* 顶部原生风格读数：色调 / 色彩 / 强度 */
-.readout .k {
-  letter-spacing: 0.06em;
-  font-size: 11px;
-}
-
-.readout.style-mode .v {
-  color: var(--accent);
-}
-
+/* ── 快门行：左缩略图 · 中快门 · 右翻转 ── */
 .shoot {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 72px;
+  height: 76px;
 }
 
-.flip {
+.thumb {
   position: absolute;
-  right: 0;
+  left: 8px;
   top: 50%;
   transform: translateY(-50%);
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.7);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  overflow: hidden;
+  cursor: pointer;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.thumb svg {
+  width: 22px;
+  height: 22px;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .shutter {
   appearance: none;
   display: grid;
   place-items: center;
-  width: 72px;
-  height: 72px;
+  width: 74px;
+  height: 74px;
   padding: 0;
   border: 4px solid #fff;
   border-radius: 50%;
@@ -283,8 +383,8 @@ body {
 
 .shutter::after {
   content: '';
-  width: 56px;
-  height: 56px;
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
   background: #fff;
   transition: transform 120ms ease;
@@ -294,10 +394,69 @@ body {
   transform: scale(0.86);
 }
 
+.flip {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid var(--liquid-edge);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.36);
+  color: var(--text);
+  cursor: pointer;
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.flip svg {
+  width: 22px;
+  height: 22px;
+}
+
 .actions {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+/* ── 模式条：照片黄色高亮 ── */
+.mode-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  width: 100%;
+  overflow-x: auto;
+  padding: 2px 4px;
+  scrollbar-width: none;
+}
+
+.mode-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.mode {
+  appearance: none;
+  flex: 0 0 auto;
+  padding: 2px 2px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.72);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.mode.on {
+  color: var(--accent);
 }
 
 /* ── iPhone 原生摄影风格面板（液态玻璃浮层） ── */
@@ -306,7 +465,7 @@ body {
   --pad-y: 0.5;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   max-width: 440px;
   padding: 10px 14px 12px;
@@ -392,7 +551,7 @@ body {
 .pad {
   position: relative;
   align-self: center;
-  width: min(46vw, 152px);
+  width: min(42vw, 140px);
   aspect-ratio: 1;
   border: 1px solid var(--liquid-edge);
   border-radius: 16px;
@@ -406,7 +565,6 @@ body {
   overflow: hidden;
 }
 
-/* 十字参考线：随当前值高亮对应区段 */
 .pad-cross {
   position: absolute;
   background: rgba(255, 255, 255, 0.18);
@@ -432,7 +590,6 @@ body {
   width: 1px;
 }
 
-/* 中心空心圆：原点参考 */
 .pad-origin {
   position: absolute;
   left: 50%;
@@ -445,7 +602,6 @@ body {
   pointer-events: none;
 }
 
-/* 实心白点：当前取值 */
 .pad-dot {
   position: absolute;
   left: 0;
@@ -521,6 +677,33 @@ body {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
 }
 
+.sheet-foot {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.pill {
+  appearance: none;
+  padding: 6px 14px;
+  border: 1px solid var(--liquid-edge);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.pill.primary {
+  border-color: #fff;
+  background: #fff;
+  color: #000;
+  font-weight: 600;
+}
+
 .round {
   appearance: none;
   display: grid;
@@ -562,7 +745,9 @@ body {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: var(--glass);
+  background: var(--liquid);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
 }
 
 .ai-chips {
@@ -618,6 +803,7 @@ body {
   background: #fff;
   opacity: 0;
   pointer-events: none;
+  z-index: 20;
 }
 
 .flash.on {
@@ -641,9 +827,11 @@ body {
   width: 100%;
   max-width: 420px;
   padding: 10px 14px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--liquid-edge);
   border-radius: 18px;
-  background: var(--glass);
+  background: var(--liquid);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
 }
 
 .adjust-head {

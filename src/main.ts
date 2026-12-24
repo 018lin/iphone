@@ -2,7 +2,7 @@ import './style.css';
 import { analyzePhoto, type PhotoStats } from './ai/stats';
 import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
 import { createPalettePad } from './palettePad';
-import { GradeRenderer } from './renderer';
+import { GradeRenderer, coverCrop } from './renderer';
 import {
   DEFAULT_PHOTO_STYLE,
   GRADE_KEYS,
@@ -33,7 +33,6 @@ const SAMPLES: Sample[] = [
 ];
 
 const MAX_IMPORT_EDGE = 2048;
-const CAMERA_ASPECT = 3 / 4;
 const EXPORT_QUALITY = 0.92;
 /** 模糊背景：极小画布放大铺满，避免 CSS 滤镜在 iOS 上掉帧 */
 const BACKDROP_WIDTH = 24;
@@ -66,8 +65,6 @@ function $<T extends HTMLElement>(selector: string): T {
 }
 
 const appEl = $<HTMLElement>('#app');
-const topEl = $<HTMLElement>('#top');
-const dockEl = $<HTMLElement>('#dock');
 const frameEl = $<HTMLElement>('#frame');
 const canvas = $<HTMLCanvasElement>('#view');
 const backdrop = $<HTMLCanvasElement>('#backdrop');
@@ -75,15 +72,20 @@ const videoEl = $<HTMLVideoElement>('#camera');
 const sourcesEl = $<HTMLElement>('#sources');
 const readoutEl = $<HTMLOutputElement>('#readout');
 const statusEl = $<HTMLElement>('#status');
-const compareEl = $<HTMLButtonElement>('#compare');
 const importEl = $<HTMLButtonElement>('#import');
+const flashBtnEl = $<HTMLButtonElement>('#flashBtn');
+const flashBadgeEl = $<HTMLElement>('#flashBadge');
+const gridBtnEl = $<HTMLButtonElement>('#gridBtn');
 const styleEl = $<HTMLButtonElement>('#style');
-const styleNameEl = $<HTMLElement>('#styleName');
 const styleStripEl = $<HTMLElement>('#styleStrip');
 const styleGroupEl = $<HTMLElement>('#styleGroup');
 const intensityEl = $<HTMLInputElement>('#intensity');
 const shutterEl = $<HTMLButtonElement>('#shutter');
 const flipEl = $<HTMLButtonElement>('#flip');
+const thumbEl = $<HTMLButtonElement>('#thumb');
+const zoomRowEl = $<HTMLElement>('#zoomRow');
+const modeStripEl = $<HTMLElement>('#modeStrip');
+const focusBoxEl = $<HTMLElement>('#focusBox');
 const actionsEl = $<HTMLElement>('#actions');
 const retakeEl = $<HTMLButtonElement>('#retake');
 const saveEl = $<HTMLButtonElement>('#save');
@@ -141,6 +143,9 @@ const state: {
   facing: Facing;
   padOpen: boolean;
   adjustOpen: boolean;
+  zoom: number;
+  flash: 'auto' | 'on' | 'off';
+  grid: boolean;
 } = {
   mode: 'camera',
   origin: 'sample',
@@ -152,6 +157,9 @@ const state: {
   facing: 'environment',
   padOpen: true,
   adjustOpen: false,
+  zoom: 1,
+  flash: 'auto',
+  grid: true,
 };
 
 // AI 调色：预览期间不改动 state.grade，取消就是什么都不变
@@ -184,7 +192,6 @@ let stream: MediaStream | null = null;
 let still: Still | null = null;
 let stillStats: PhotoStats | null = null;
 let sourceVersion = 0;
-let sourceAspect = CAMERA_ASPECT;
 let frameId = 0;
 let lastBackdropAt = 0;
 
@@ -232,6 +239,7 @@ function currentParams() {
   return {
     ...effectiveGrade(),
     bypass: state.bypass,
+    zoom: state.zoom,
     // 前置按镜像显示和保存，跟系统相机一致；定格后的照片已经镜像过，不再重复
     mirror: state.mode === 'camera' && state.facing === 'user',
   };
@@ -362,7 +370,6 @@ function selectStyle(id: PhotoStyleId): void {
 /** 同步风格条高亮、当前风格名、顶部分组标签与强度滑块 */
 function syncStyleUi(): void {
   const preset = PHOTO_STYLES.find((item) => item.id === state.style.id) ?? PHOTO_STYLES[0];
-  styleNameEl.textContent = preset.label === '标准' ? '摄影风格' : preset.label;
   styleGroupEl.textContent = GROUP_LABELS[preset.group] ?? '标准';
   for (const [id, button] of styleThumbs) {
     button.setAttribute('aria-pressed', String(id === state.style.id));
@@ -392,6 +399,8 @@ function updateUi(): void {
   const live = state.mode === 'camera';
   shutterEl.hidden = !live;
   flipEl.hidden = !live;
+  zoomRowEl.hidden = !live;
+  thumbEl.hidden = !live;
   actionsEl.hidden = live;
 
   // 相机从没打开过时，这个按钮就是入口，需要显眼
@@ -408,6 +417,13 @@ function updateUi(): void {
   reopenEl.hidden = true;
   aiOpenEl.hidden = live || ai.open || state.adjustOpen || !stillStats;
   aiPanelEl.hidden = !ai.open;
+
+  gridBtnEl.setAttribute('aria-pressed', String(state.grid));
+  gridBtnEl.hidden = !live;
+  frameEl.classList.toggle('show-grid', state.grid && live);
+  flashBtnEl.classList.toggle('active', state.flash === 'on');
+  flashBadgeEl.hidden = state.flash === 'off';
+  flashBtnEl.title = state.flash === 'on' ? '闪光灯：开' : state.flash === 'off' ? '闪光灯：关' : '闪光灯：自动';
 }
 
 function renderAi(): void {
@@ -422,28 +438,7 @@ function renderAi(): void {
   updateUi();
 }
 
-function fitFrame(): void {
-  const top = topEl.getBoundingClientRect().bottom;
-  const anchor = ai.open
-    ? aiPanelEl
-    : state.adjustOpen
-      ? adjustPanelEl
-      : padRowEl.hidden
-        ? dockEl
-        : padRowEl;
-  const bottom = anchor.getBoundingClientRect().top;
-  const availableHeight = Math.max(80, bottom - top - 8);
-  const availableWidth = appEl.clientWidth - 24;
-  const width = Math.max(1, Math.floor(Math.min(availableWidth, availableHeight * sourceAspect)));
-  const height = Math.max(1, Math.floor(width / sourceAspect));
-  frameEl.style.left = `${Math.floor((appEl.clientWidth - width) / 2)}px`;
-  frameEl.style.top = `${Math.floor(top + 4)}px`;
-  frameEl.style.width = `${width}px`;
-  frameEl.style.height = `${height}px`;
-}
-
 function layout(): void {
-  fitFrame();
   renderer.resize();
   draw();
 }
@@ -509,7 +504,6 @@ function showStill(
   state.mode = 'still';
   state.origin = origin;
   still = { source, width, height };
-  sourceAspect = width / height;
   sourceVersion++;
   try {
     stillStats = analyzePhoto(source, width, height);
@@ -566,7 +560,6 @@ async function enterCamera(userInitiated = false): Promise<void> {
   }
 
   state.mode = 'camera';
-  sourceAspect = CAMERA_ASPECT;
   still = null;
   stillStats = null;
   statusEl.textContent = '';
@@ -581,20 +574,13 @@ function capture(): void {
   if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return;
   const sourceWidth = videoEl.videoWidth;
   const sourceHeight = videoEl.videoHeight;
-  const targetAspect = canvas.width / canvas.height;
 
-  // 与预览同一套裁切：预览填满取景框，拍下来的就是框里看到的
-  let x = 0;
-  let y = 0;
-  let width = sourceWidth;
-  let height = sourceHeight;
-  if (sourceWidth / sourceHeight > targetAspect) {
-    width = sourceHeight * targetAspect;
-    x = (sourceWidth - width) / 2;
-  } else {
-    height = sourceWidth / targetAspect;
-    y = (sourceHeight - height) / 2;
-  }
+  // 与预览同一套裁切和变焦：拍下来的就是框里看到的
+  const crop = coverCrop(sourceWidth, sourceHeight, canvas.width, canvas.height, state.zoom);
+  const width = sourceWidth * crop.x;
+  const height = sourceHeight * crop.y;
+  const x = (sourceWidth - width) / 2;
+  const y = (sourceHeight - height) / 2;
 
   const photo = document.createElement('canvas');
   photo.width = Math.max(1, Math.round(width));
@@ -607,13 +593,48 @@ function capture(): void {
   }
   context.drawImage(videoEl, x, y, width, height, 0, 0, photo.width, photo.height);
 
-  flashEl.classList.remove('on');
-  void flashEl.offsetWidth;
-  flashEl.classList.add('on');
+  if (state.flash === 'on') {
+    flashEl.classList.remove('on');
+    void flashEl.offsetWidth;
+    flashEl.classList.add('on');
+  }
 
+  setThumb(photo.toDataURL('image/jpeg', 0.5));
   showStill(photo, photo.width, photo.height, 'capture');
   // 按下快门即自动保存：iOS 走系统分享「存储图像」，其它浏览器下载到相册/文件
   void savePhoto();
+}
+
+function setThumb(url: string): void {
+  thumbEl.replaceChildren();
+  if (url) {
+    const image = document.createElement('img');
+    image.src = url;
+    image.alt = '最近照片';
+    thumbEl.append(image);
+  } else {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('fill', 'none');
+    icon.setAttribute('stroke', 'currentColor');
+    icon.setAttribute('stroke-width', '1.6');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('x', '3');
+    rect.setAttribute('y', '4');
+    rect.setAttribute('width', '18');
+    rect.setAttribute('height', '16');
+    rect.setAttribute('rx', '3');
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '8.5');
+    circle.setAttribute('cy', '9');
+    circle.setAttribute('r', '1.4');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M4 17l4.6-4.4a1.4 1.4 0 0 1 2 0L14 15l2.2-2.1a1.4 1.4 0 0 1 2 0L20 14');
+    icon.append(rect, circle, path);
+    thumbEl.append(icon);
+  }
 }
 
 async function loadPhoto(file: File): Promise<ImageBitmap> {
@@ -950,8 +971,9 @@ adjustBackEl.addEventListener('click', () => {
   layout();
 });
 
-compareEl.addEventListener('pointerdown', (event) => {
-  compareEl.setPointerCapture(event.pointerId);
+// 长按读数对比原图（iPhone 编辑界面习惯）
+readoutEl.addEventListener('pointerdown', (event) => {
+  readoutEl.setPointerCapture(event.pointerId);
   state.bypass = true;
   draw();
 });
@@ -960,8 +982,75 @@ const endCompare = (): void => {
   state.bypass = false;
   draw();
 };
-compareEl.addEventListener('pointerup', endCompare);
-compareEl.addEventListener('pointercancel', endCompare);
+readoutEl.addEventListener('pointerup', endCompare);
+readoutEl.addEventListener('pointercancel', endCompare);
+
+// 闪光灯：自动 → 开 → 关
+flashBtnEl.addEventListener('click', () => {
+  state.flash = state.flash === 'auto' ? 'on' : state.flash === 'on' ? 'off' : 'auto';
+  updateUi();
+});
+
+// 网格开关
+gridBtnEl.addEventListener('click', () => {
+  state.grid = !state.grid;
+  updateUi();
+});
+
+// 变焦倍数 0.5× / 1× / 2×
+for (const button of zoomRowEl.querySelectorAll<HTMLButtonElement>('.zoom-pill')) {
+  button.addEventListener('click', () => {
+    state.zoom = Number(button.dataset.zoom ?? '1');
+    for (const item of zoomRowEl.querySelectorAll('.zoom-pill')) {
+      item.classList.toggle('on', item === button);
+    }
+    draw();
+  });
+}
+
+// 左下缩略图：对应 iPhone 的相册入口，点击导入照片
+thumbEl.addEventListener('click', () => fileEl.click());
+
+// 模式条：仅支持照片模式，其余给出轻提示并保持选中「照片」
+for (const button of modeStripEl.querySelectorAll<HTMLButtonElement>('.mode')) {
+  button.addEventListener('click', () => {
+    if (button.dataset.mode === 'photo') return;
+    statusEl.textContent = '仅支持照片模式';
+    setTimeout(() => {
+      if (statusEl.textContent === '仅支持照片模式') statusEl.textContent = '';
+    }, 1400);
+  });
+}
+
+// 点按取景框对焦并上下拖动调整曝光
+let focusTimer = 0;
+let focusDrag: { startY: number; startExposure: number; pointerId: number } | null = null;
+frameEl.addEventListener('pointerdown', (event) => {
+  if (state.mode !== 'camera') return;
+  const rect = frameEl.getBoundingClientRect();
+  focusBoxEl.style.left = `${event.clientX - rect.left}px`;
+  focusBoxEl.style.top = `${event.clientY - rect.top}px`;
+  focusBoxEl.hidden = false;
+  focusDrag = { startY: event.clientY, startExposure: state.grade.exposure, pointerId: event.pointerId };
+  frameEl.setPointerCapture(event.pointerId);
+  window.clearTimeout(focusTimer);
+});
+frameEl.addEventListener('pointermove', (event) => {
+  if (!focusDrag || focusDrag.pointerId !== event.pointerId) return;
+  const delta = (focusDrag.startY - event.clientY) / 160;
+  state.grade.exposure = Math.min(1, Math.max(-1, focusDrag.startExposure + delta));
+  draw();
+});
+const endFocus = (): void => {
+  if (!focusDrag) return;
+  focusDrag = null;
+  focusTimer = window.setTimeout(() => {
+    focusBoxEl.hidden = true;
+  }, 900);
+};
+frameEl.addEventListener('pointerup', endFocus);
+frameEl.addEventListener('pointercancel', endFocus);
+frameEl.addEventListener('lostpointercapture', endFocus);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || state.mode !== 'camera') return;

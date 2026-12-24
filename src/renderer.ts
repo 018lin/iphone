@@ -4,10 +4,28 @@ import { GRADE_KEYS, type Grade, type GradeKey } from './state';
 export interface RenderParams extends Grade {
   bypass: boolean;
   mirror: boolean;
+  zoom: number;
 }
 
 function uniformName(key: GradeKey): string {
   return `u${key[0].toUpperCase()}${key.slice(1)}`;
+}
+
+/** 覆盖取景框所需的 UV 裁切比例，叠加数码变焦（zoom>1 放大，zoom<1 放宽） */
+export function coverCrop(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  zoom = 1,
+): { x: number; y: number } {
+  const sourceAspect = sourceWidth / sourceHeight;
+  const targetAspect = targetWidth / targetHeight;
+  let x = 1;
+  let y = 1;
+  if (sourceAspect > targetAspect) x = targetAspect / sourceAspect;
+  else y = sourceAspect / targetAspect;
+  return { x: Math.min(1, x / zoom), y: Math.min(1, y / zoom) };
 }
 
 const UNIFORMS = [
@@ -107,14 +125,9 @@ export class GradeRenderer {
     gl.uniform2f(this.uniform('uTexel'), 1 / this.sourceWidth, 1 / this.sourceHeight);
     gl.uniform2f(this.uniform('uFrame'), width, height);
 
-    // 画面按「填满」裁切：宽于取景框就裁两侧，高于就裁上下
-    const sourceAspect = this.sourceWidth / this.sourceHeight;
-    const targetAspect = width / height;
-    if (sourceAspect > targetAspect) {
-      gl.uniform2f(this.uniform('uCrop'), targetAspect / sourceAspect, 1);
-    } else {
-      gl.uniform2f(this.uniform('uCrop'), 1, sourceAspect / targetAspect);
-    }
+    // 画面按「填满」裁切并叠加数码变焦：zoom 越大取景范围越小
+    const crop = coverCrop(this.sourceWidth, this.sourceHeight, width, height, params.zoom);
+    gl.uniform2f(this.uniform('uCrop'), crop.x, crop.y);
 
     for (const key of GRADE_KEYS) {
       gl.uniform1f(this.uniform(uniformName(key)), params[key]);
