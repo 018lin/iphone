@@ -1,6 +1,6 @@
 import './style.css';
 import { analyzePhoto, type PhotoStats } from './ai/stats';
-import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
+import { captureStillBitmap, closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
 import { deleteMedia, listMedia, makeThumb, saveMedia, updateMedia, type MediaItem } from './gallery';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer, coverCrop } from './renderer';
@@ -34,7 +34,9 @@ const SAMPLES: Sample[] = [
 ];
 
 const MAX_IMPORT_EDGE = 2048;
-const EXPORT_QUALITY = 0.92;
+/** 拍照导出长边上限：保留静态照片的高分辨率（约 12MP），同时避免超大画布耗尽移动设备显存 */
+const MAX_CAPTURE_EDGE = 4096;
+const EXPORT_QUALITY = 0.95;
 /** 模糊背景：极小画布放大铺满，避免 CSS 滤镜在 iOS 上掉帧 */
 const BACKDROP_WIDTH = 24;
 const BACKDROP_HEIGHT = 32;
@@ -677,10 +679,14 @@ async function enterCamera(userInitiated = false): Promise<void> {
   startLoop();
 }
 
-function grabFrame(): HTMLCanvasElement | null {
-  if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return null;
-  const sourceWidth = videoEl.videoWidth;
-  const sourceHeight = videoEl.videoHeight;
+/** 把任意源（预览视频帧或原生静态照片）按取景框与画幅裁切为待调色的画布 */
+function cropSource(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  maxEdge: number,
+): HTMLCanvasElement | null {
+  if (sourceWidth <= 0 || sourceHeight <= 0) return null;
   // 与预览同一套裁切：先把取景框填满画面，再按画幅窗口在可用取景区域内的位置精确映射
   const crop = coverCrop(sourceWidth, sourceHeight, canvas.width, canvas.height);
   const visW = sourceWidth * crop.x;
@@ -697,17 +703,23 @@ function grabFrame(): HTMLCanvasElement | null {
   const width = fw * visW;
   const height = fh * visH;
 
+  const scale = Math.min(1, maxEdge / Math.max(width, height));
   const photo = document.createElement('canvas');
-  photo.width = Math.max(1, Math.round(width));
-  photo.height = Math.max(1, Math.round(height));
+  photo.width = Math.max(1, Math.round(width * scale));
+  photo.height = Math.max(1, Math.round(height * scale));
   const context = photo.getContext('2d');
   if (!context) return null;
   if (state.facing === 'user') {
     context.translate(photo.width, 0);
     context.scale(-1, 1);
   }
-  context.drawImage(videoEl, x, y, width, height, 0, 0, photo.width, photo.height);
+  context.drawImage(source, x, y, width, height, 0, 0, photo.width, photo.height);
   return photo;
+}
+
+function grabFrame(): HTMLCanvasElement | null {
+  if (state.mode !== 'camera' || !stream || videoEl.videoWidth === 0) return null;
+  return cropSource(videoEl, videoEl.videoWidth, videoEl.videoHeight, MAX_CAPTURE_EDGE);
 }
 
 async function shareOrDownload(blob: Blob, name: string): Promise<void> {
@@ -737,14 +749,17 @@ function shutterHaptic(): void {
   }
 }
 
-function capture(): void {
+let capturing = false;
+
+async function capture(): Promise<void> {
   shutterHaptic();
   if (state.shootMode === 'video') {
     toggleRecording();
     return;
   }
-  const photo = grabFrame();
-  if (!photo) return;
+  if (capturing) return;
+  const activeStream = stream;
+  if (state.mode !== 'camera' || !activeStream) return;
 
   if (state.flash === 'on') {
     flashEl.classList.remove('on');
@@ -752,15 +767,32 @@ function capture(): void {
     flashEl.classList.add('on');
   }
 
-  // 拍照即存入本地相册，不进入定格预览
-  const params = { ...currentParams(), mirror: false };
-  exporter ??= new GradeRenderer(document.createElement('canvas'));
-  exporter.setSize(photo.width, photo.height);
-  exporter.setSource(photo, photo.width, photo.height);
-  exporter.render({ ...params, bypass: false });
-  void exporter.toBlob('image/jpeg', EXPORT_QUALITY).then((blob) => {
-    void storeCapture(blob, 'photo', `photo-${fileStamp()}.jpg`);
-  });
+  capturing = true;
+  try {
+    // 优先抓原生静态照片（12MP 级），显著清晰于预览视频帧；不支持时回退抽帧
+    let photo: HTMLCanvasElement | null = null;
+    const bitmap = await captureStillBitmap(activeStream);
+    if (bitmap) {
+      if (state.mode === 'camera' && stream === activeStream) {
+        photo = cropSource(bitmap, bitmap.width, bitmap.height, MAX_CAPTURE_EDGE);
+      }
+      bitmap.close();
+    }
+    if (!photo) photo = grabFrame();
+    if (!photo || state.mode !== 'camera' || stream !== activeStream) return;
+
+    // 拍照即存入本地相册，不进入定格预览
+    const params = { ...currentParams(), mirror: false };
+    exporter ??= new GradeRenderer(document.createElement('canvas'));
+    exporter.setSize(photo.width, photo.height);
+    exporter.setSource(photo, photo.width, photo.height);
+    exporter.render({ ...params, bypass: false });
+    const blob = await exporter.toBlob('image/jpeg', EXPORT_QUALITY);
+    if (state.mode !== 'camera' || stream !== activeStream) return;
+    await storeCapture(blob, 'photo', `photo-${fileStamp()}.jpg`);
+  } finally {
+    capturing = false;
+  }
 }
 
 async function storeCapture(blob: Blob, kind: 'photo' | 'video', name: string): Promise<void> {
