@@ -61,6 +61,33 @@ export async function deleteMedia(ids: number[]): Promise<void> {
   });
 }
 
+/** 覆盖更新已有条目的照片与缩略图（相册内调色后保存成片） */
+export function updateMedia(
+  id: number,
+  patch: Partial<Omit<MediaItem, 'id'>>,
+): Promise<void> {
+  return openDb().then(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(STORE, 'readwrite');
+        const store = transaction.objectStore(STORE);
+        const request = store.get(id);
+        request.onsuccess = () => {
+          const item = request.result as MediaItem | undefined;
+          if (item) store.put({ ...item, ...patch, id });
+        };
+        transaction.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        transaction.onerror = () => {
+          db.close();
+          reject(transaction.error);
+        };
+      }),
+  );
+}
+
 /** 生成缩略图 dataURL，避免相册网格反复解码原图 */
 export function makeThumb(blob: Blob, kind: 'photo' | 'video'): Promise<string> {
   return new Promise((resolve) => {

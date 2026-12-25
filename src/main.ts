@@ -1,7 +1,7 @@
 import './style.css';
 import { analyzePhoto, type PhotoStats } from './ai/stats';
 import { closeCamera, describeCameraFailure, openCamera, type Facing } from './camera';
-import { deleteMedia, listMedia, makeThumb, saveMedia, type MediaItem } from './gallery';
+import { deleteMedia, listMedia, makeThumb, saveMedia, updateMedia, type MediaItem } from './gallery';
 import { createPalettePad } from './palettePad';
 import { GradeRenderer, coverCrop } from './renderer';
 import {
@@ -51,7 +51,7 @@ interface Suggestion {
 
 type AskResult = { ok: true; suggestion: Suggestion } | { ok: false; reason: 'token' | 'failed' };
 
-type StillOrigin = 'capture' | 'import' | 'sample';
+type StillOrigin = 'capture' | 'import' | 'sample' | 'gallery';
 
 interface Still {
   source: HTMLCanvasElement | HTMLImageElement | ImageBitmap;
@@ -87,7 +87,7 @@ const styleStripEl = $<HTMLElement>('#styleStrip');
 const styleGroupEl = $<HTMLElement>('#styleGroup');
 const intensityEl = $<HTMLInputElement>('#intensity');
 const shootEl = $<HTMLElement>('#shoot');
-const shutterEl = $<HTMLButtonElement>('#shutter');
+const shutterEl = $<HTMLLabelElement>('#shutter');
 const flipEl = $<HTMLButtonElement>('#flip');
 const thumbEl = $<HTMLButtonElement>('#thumb');
 const modeStripEl = $<HTMLElement>('#modeStrip');
@@ -101,8 +101,10 @@ const padRowEl = $<HTMLElement>('#padRow');
 const adjustOpenEl = $<HTMLButtonElement>('#adjustOpen');
 const adjustPanelEl = $<HTMLElement>('#adjust');
 const adjustBackEl = $<HTMLButtonElement>('#adjustBack');
+const adjustCloseEl = $<HTMLButtonElement>('#adjustClose');
 const adjustResetEl = $<HTMLButtonElement>('#adjustReset');
 const adjustListEl = $<HTMLElement>('#adjustList');
+const saveEditEl = $<HTMLButtonElement>('#saveEdit');
 const reopenEl = $<HTMLButtonElement>('#reopen');
 const closeEl = $<HTMLButtonElement>('#close');
 const resetEl = $<HTMLButtonElement>('#reset');
@@ -132,6 +134,7 @@ const gallerySelectEl = $<HTMLButtonElement>('#gallerySelect');
 const viewerEl = $<HTMLElement>('#viewer');
 const viewerStageEl = $<HTMLElement>('#viewerStage');
 const viewerNameEl = $<HTMLElement>('#viewerName');
+const viewerGradeEl = $<HTMLButtonElement>('#viewerGrade');
 
 // 画布尺寸只分配一次，绘制时复用；alpha:false 减少合成开销
 backdrop.width = BACKDROP_WIDTH;
@@ -224,6 +227,7 @@ let aiRequest = 0;
 
 let stream: MediaStream | null = null;
 let still: Still | null = null;
+let editingId: number | null = null;
 let stillStats: PhotoStats | null = null;
 let sourceVersion = 0;
 let frameId = 0;
@@ -437,10 +441,12 @@ function updateUi(): void {
   shutterEl.hidden = !live || picking;
   flipEl.hidden = !live || picking;
   thumbEl.hidden = !live || picking;
-  actionsEl.hidden = live || picking;
+  actionsEl.hidden = live;
 
-  // 非相机状态（导入/样张）用「返回相机」回到取景
-  retakeEl.textContent = state.origin === 'capture' ? '返回相机' : '开启相机';
+  // 非相机状态（导入/样张/相册编辑）用底部按钮返回
+  retakeEl.textContent =
+    state.origin === 'gallery' ? '取消' : state.origin === 'capture' ? '返回相机' : '开启相机';
+  saveEditEl.hidden = state.origin !== 'gallery';
 
   shutterEl.classList.toggle('video', state.shootMode === 'video');
   shutterEl.setAttribute('aria-label', state.shootMode === 'video' ? '录制视频' : '拍照');
@@ -451,10 +457,11 @@ function updateUi(): void {
   }
 
   padRowEl.hidden = !picking;
-  modeStripEl.hidden = picking;
+  modeStripEl.hidden = picking || !live;
   adjustOpenEl.hidden = !state.padOpen || state.adjustOpen || ai.open;
   adjustPanelEl.hidden = !state.adjustOpen || ai.open;
-  reopenEl.hidden = true;
+  // 调色面板收起后显示「调色」按钮，可随时重新展开并预览成片
+  reopenEl.hidden = state.padOpen || state.adjustOpen || ai.open;
   aiOpenEl.hidden = live || ai.open || state.adjustOpen || !stillStats;
   aiPanelEl.hidden = !ai.open;
 
@@ -598,6 +605,11 @@ function showStill(
   stopCamera();
   state.mode = 'still';
   state.origin = origin;
+  // 新照片总是进入风格编辑态（可再收起预览），导入与相册编辑从干净的微调参数起步
+  state.padOpen = true;
+  state.adjustOpen = false;
+  state.bypass = false;
+  if (origin === 'import' || origin === 'gallery') state.grade = { ...NEUTRAL };
   still = { source, width, height };
   sourceVersion++;
   try {
@@ -716,7 +728,17 @@ async function shareOrDownload(blob: Blob, name: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** 快门马达震动：iOS 由 label 关联的 switch 触发 Taptic，Android/Chromium 走 Vibration API */
+function shutterHaptic(): void {
+  try {
+    navigator.vibrate?.(16);
+  } catch {
+    // 不支持震动的浏览器静默忽略
+  }
+}
+
 function capture(): void {
+  shutterHaptic();
   if (state.shootMode === 'video') {
     toggleRecording();
     return;
@@ -1123,6 +1145,13 @@ flipEl.addEventListener('click', async () => {
   statusEl.textContent = '切换失败，已换回原来的摄像头';
 });
 retakeEl.addEventListener('click', () => {
+  if (state.origin === 'gallery') {
+    // 取消相册内调色：丢弃改动，直接回到相册
+    editingId = null;
+    void enterCamera();
+    void openGallery();
+    return;
+  }
   // 没有保存按钮：若对导入/样张做过调色，回相机前自动保存成片
   const grade = effectiveGrade();
   const edited =
@@ -1192,7 +1221,29 @@ function setPadOpen(open: boolean): void {
 }
 
 closeEl.addEventListener('click', () => setPadOpen(false));
+adjustCloseEl.addEventListener('click', () => setPadOpen(false));
 reopenEl.addEventListener('click', () => setPadOpen(true));
+
+// 相册内调色完成：导出成片并覆盖原条目（含缩略图）
+saveEditEl.addEventListener('click', async () => {
+  if (state.origin !== 'gallery' || editingId === null || !still) return;
+  try {
+    exporter ??= new GradeRenderer(document.createElement('canvas'));
+    exporter.setSize(still.width, still.height);
+    exporter.setSource(still.source, still.width, still.height);
+    exporter.render({ ...currentParams(), bypass: false });
+    const blob = await exporter.toBlob('image/jpeg', EXPORT_QUALITY);
+    const thumb = await makeThumb(blob, 'photo');
+    await updateMedia(editingId, { blob, thumb });
+    const saved = await listMedia();
+    if (saved[0]?.thumb) setThumb(saved[0].thumb);
+    editingId = null;
+    void enterCamera();
+    await openGallery();
+  } catch {
+    statusEl.textContent = '保存调色失败，请重试';
+  }
+});
 
 adjustOpenEl.addEventListener('click', () => {
   state.adjustOpen = true;
@@ -1414,6 +1465,7 @@ function downloadItem(item: MediaItem): void {
 async function openViewer(item: MediaItem): Promise<void> {
   viewerItem = item;
   viewerNameEl.textContent = item.name;
+  viewerGradeEl.hidden = item.kind !== 'photo';
   viewerStageEl.replaceChildren();
   const url = URL.createObjectURL(item.blob);
   if (item.kind === 'photo') {
@@ -1464,6 +1516,22 @@ $<HTMLButtonElement>('#galleryDelete').addEventListener('click', () => {
   });
 });
 $<HTMLButtonElement>('#viewerClose').addEventListener('click', closeViewer);
+viewerGradeEl.addEventListener('click', () => {
+  const item = viewerItem;
+  if (!item || item.kind !== 'photo') return;
+  void createImageBitmap(item.blob).then(
+    (bitmap) => {
+      editingId = item.id;
+      closeViewer();
+      galleryEl.hidden = true;
+      galleryOpen = false;
+      showStill(bitmap, bitmap.width, bitmap.height, 'gallery');
+    },
+    () => {
+      statusEl.textContent = '无法读取这张照片，请重试';
+    },
+  );
+});
 $<HTMLButtonElement>('#viewerDownload').addEventListener('click', () => {
   if (viewerItem) downloadItem(viewerItem);
 });

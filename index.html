@@ -121,7 +121,7 @@
             <input class="intensity-input" id="intensity" type="range" min="0" max="100" step="1" value="100" aria-label="风格强度" />
           </div>
           <div class="sheet-foot">
-            <button class="pill" id="adjustOpen" type="button" hidden>精细调整</button>
+            <button class="pill" id="adjustOpen" type="button" hidden>细微调整</button>
             <button class="pill" id="aiOpen" type="button" hidden>AI 调色</button>
           </div>
         </div>
@@ -129,7 +129,8 @@
         <section class="adjust" id="adjust" hidden>
           <div class="adjust-head">
             <button class="pill" id="adjustBack" type="button">风格</button>
-            <span class="adjust-title">调整 · 光线 / 颜色 / 细节</span>
+            <button class="pill" id="adjustClose" type="button">收起</button>
+            <span class="adjust-title">细微调整</span>
             <button class="pill" id="adjustReset" type="button">还原</button>
           </div>
           <div class="adjust-list" id="adjustList"></div>
@@ -176,7 +177,9 @@
               <path d="M4 17l4.6-4.4a1.4 1.4 0 0 1 2 0L14 15l2.2-2.1a1.4 1.4 0 0 1 2 0L20 14" />
             </svg>
           </button>
-          <button class="shutter" id="shutter" type="button" aria-label="拍照"></button>
+          <!-- label 关联 iOS 17.4+ 的 switch 控件：真实点按触发 Taptic Engine 脉冲（马达震动） -->
+          <label class="shutter" id="shutter" for="shutterHaptic" aria-label="拍照"></label>
+          <input class="haptic-switch" id="shutterHaptic" type="checkbox" switch tabindex="-1" aria-hidden="true" />
           <button class="flip" id="flip" type="button" aria-label="切换前后相机">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3" />
@@ -185,9 +188,6 @@
               <path d="M6.4 21.4v-4.2h4.2" />
             </svg>
           </button>
-          <div class="actions" id="actions" hidden>
-            <button class="pill" id="retake" type="button">返回相机</button>
-          </div>
         </div>
 
         <!-- 模式条：视频 / 照片 -->
@@ -196,6 +196,10 @@
           <button class="mode on" data-mode="photo" type="button" aria-pressed="true">照片</button>
         </div>
 
+        <div class="actions" id="actions" hidden>
+          <button class="pill" id="retake" type="button">返回相机</button>
+          <button class="pill primary" id="saveEdit" type="button" hidden>完成</button>
+        </div>
         <button class="pill" id="reopen" type="button" hidden>调色</button>
       </footer>
       </main>
@@ -236,6 +240,7 @@
         </header>
         <div class="viewer-stage" id="viewerStage"></div>
         <footer class="viewer-foot">
+          <button class="pill" id="viewerGrade" type="button" hidden>调色</button>
           <button class="pill primary" id="viewerDownload" type="button">下载</button>
         </footer>
       </section>

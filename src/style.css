@@ -571,6 +571,20 @@ body {
   transform: scale(0.86);
 }
 
+/* iOS switch 触发器：保持可渲染（不能 display:none），否则不触发 Taptic 脉冲 */
+.haptic-switch {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
 /* 视频模式：红色录制按钮 */
 .shutter.video {
   border-color: #ff453a;
@@ -1039,12 +1053,14 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .adjust-title {
-  font-size: 12px;
+  flex: 1;
+  font-size: 11px;
   color: var(--muted);
+  text-align: center;
   white-space: nowrap;
 }
 
@@ -1320,5 +1336,6 @@ body {
 .viewer-foot {
   display: flex;
   justify-content: center;
+  gap: 10px;
   padding-bottom: calc(var(--safe-bottom) + 14px);
 }
